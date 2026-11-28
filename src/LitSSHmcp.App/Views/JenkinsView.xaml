@@ -85,6 +85,40 @@
             </Grid>
         </DataTemplate>
 
+        <DataTemplate x:Key="JenkinsSearchJobTemplate">
+            <Grid Margin="{Binding Indent}" MinHeight="34" VerticalAlignment="Center"
+                  ToolTip="{Binding SearchTooltip}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="22"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <ui:Button Grid.Column="0" Content="{Binding ExpandGlyph}" Width="20" Height="24"
+                           Padding="0" Appearance="Transparent" BorderThickness="0"
+                           Visibility="{Binding IsFolder, Converter={StaticResource BoolToVis}}"
+                           Command="{Binding DataContext.ToggleRowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                           CommandParameter="{Binding}"/>
+                <Grid Grid.Column="1" Width="22" Height="22" Margin="0,0,6,0" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Folder24" FontSize="15"
+                                   Foreground="{DynamicResource AppWarningBrush}"
+                                   Visibility="{Binding IsFolder, Converter={StaticResource BoolToVis}}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <ui:SymbolIcon Symbol="{Binding StatusKind, Converter={StaticResource JenkinsStatusIcon}}"
+                                   FontSize="14"
+                                   Foreground="{Binding StatusKind, Converter={StaticResource JenkinsStatusBrush}}"
+                                   Visibility="{Binding IsFolder, Converter={StaticResource BoolNotToVis}}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   ToolTip="{Binding StatusText}"/>
+                </Grid>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding SearchSubtitle}" FontSize="{DynamicResource AppFontSizeMicro}"
+                               Foreground="{DynamicResource AppTextTertiaryBrush}"
+                               TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+
         <Style x:Key="JenkinsMetaBadge" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource AppSurfaceAltBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}"/>
@@ -265,10 +299,11 @@
                     </DockPanel>
 
                     <Grid Grid.Row="1" Margin="0,0,0,8">
-                        <ui:TextBox Style="{DynamicResource PageSearchBoxStyle}" Width="Auto"
+                        <ui:TextBox x:Name="SearchBox" Style="{DynamicResource PageSearchBoxStyle}" Width="Auto"
                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                    PlaceholderText="搜索任务、文件夹或路径"
-                                    AutomationProperties.Name="搜索 Jenkins 任务"/>
+                                    PlaceholderText="搜索任务名、描述或路径"
+                                    PreviewKeyDown="OnSearchPreviewKeyDown"
+                                    AutomationProperties.Name="搜索 Jenkins 任务名或描述"/>
                     </Grid>
 
                     <TabControl Grid.Row="2" Grid.RowSpan="3" SelectedIndex="{Binding SidebarTabIndex}"
@@ -300,7 +335,7 @@
                                              BorderThickness="0" Background="Transparent"
                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              ItemContainerStyle="{StaticResource JenkinsJobItemStyle}"
-                                             ItemTemplate="{StaticResource JenkinsJobTemplate}"/>
+                                             ItemTemplate="{StaticResource JenkinsSearchJobTemplate}"/>
                                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
                                                 Visibility="{Binding HasJobs, Converter={StaticResource BoolNotToVis}}">
                                         <ui:SymbolIcon Symbol="Folder24" FontSize="38"
@@ -319,7 +354,7 @@
                                          BorderThickness="0" Background="Transparent"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          ItemContainerStyle="{StaticResource JenkinsJobItemStyle}"
-                                         ItemTemplate="{StaticResource JenkinsJobTemplate}"/>
+                                         ItemTemplate="{StaticResource JenkinsSearchJobTemplate}"/>
                                 <TextBlock Text="还没有最近访问的任务" HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Style="{DynamicResource MutedTextStyle}"
                                            Visibility="{Binding HasFilteredRecent, Converter={StaticResource BoolNotToVis}}"/>
@@ -331,7 +366,7 @@
                                          BorderThickness="0" Background="Transparent"
                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          ItemContainerStyle="{StaticResource JenkinsJobItemStyle}"
-                                         ItemTemplate="{StaticResource JenkinsJobTemplate}"/>
+                                         ItemTemplate="{StaticResource JenkinsSearchJobTemplate}"/>
                                 <TextBlock Text="还没有收藏的任务" HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Style="{DynamicResource MutedTextStyle}"
                                            Visibility="{Binding HasFilteredFavorites, Converter={StaticResource BoolNotToVis}}"/>

@@ -23,6 +23,17 @@ public partial class JenkinsView : UserControl
 
     public JenkinsViewModel? ViewModel => DataContext as JenkinsViewModel;
 
+    /// <summary>搜索框内按 Esc 清空已输入关键字；为空时不拦截，交回外层处理。</summary>
+    private void OnSearchPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || ViewModel is not { } viewModel ||
+            string.IsNullOrEmpty(viewModel.SearchText))
+            return;
+
+        viewModel.SearchText = string.Empty;
+        e.Handled = true;
+    }
+
     private void AttachViewModel()
     {
         if (_subscribedViewModel is not null)

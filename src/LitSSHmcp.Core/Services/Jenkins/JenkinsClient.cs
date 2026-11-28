@@ -39,6 +39,9 @@ public sealed class JenkinsJob
     public string Color { get; init; } = string.Empty;
     public bool IsFolder { get; init; }
     public bool Buildable { get; init; }
+
+    /// <summary>任务描述；列表接口按需携带（搜索用），详情接口始终携带完整描述。</summary>
+    public string Description { get; init; } = string.Empty;
 }
 
 public sealed record JenkinsView(string Name, string Url, string Description)
@@ -281,13 +284,19 @@ public sealed class JenkinsClient : IDisposable
         return new JenkinsConnectionInfo(_baseUri.ToString().TrimEnd('/'), version);
     }
 
-    /// <summary>列出根任务或指定文件夹的一级子任务；文件夹由 UI 展开时继续调用。</summary>
-    public async Task<IReadOnlyList<JenkinsJob>> ListJobsAsync(string? folderUrl = null, CancellationToken ct = default)
+    /// <summary>
+    /// 列出根任务或指定文件夹的一级子任务；文件夹由 UI 展开时继续调用。
+    /// <paramref name="includeDescription"/> 为 true 时一并取任务描述（供搜索/展示），轮询刷新应保持 false 以减小响应体积。
+    /// </summary>
+    public async Task<IReadOnlyList<JenkinsJob>> ListJobsAsync(
+        string? folderUrl = null,
+        CancellationToken ct = default,
+        bool includeDescription = false)
     {
         var parent = string.IsNullOrWhiteSpace(folderUrl)
             ? _baseUri
             : new Uri(EnsureTrailingSlash(ResolveUrl(folderUrl, _baseUri).ToString()));
-        return await ListJobsAtAsync(parent, ct).ConfigureAwait(false);
+        return await ListJobsAtAsync(parent, ct, includeDescription).ConfigureAwait(false);
     }
 
     /// <summary>列出 Jenkins View；View 常用于分类/分组，任务可不在根任务列表中。</summary>
@@ -311,18 +320,27 @@ public sealed class JenkinsClient : IDisposable
         return result;
     }
 
-    public async Task<IReadOnlyList<JenkinsJob>> ListJobsInViewAsync(string viewUrl, CancellationToken ct = default)
+    public async Task<IReadOnlyList<JenkinsJob>> ListJobsInViewAsync(
+        string viewUrl,
+        CancellationToken ct = default,
+        bool includeDescription = false)
     {
         if (string.IsNullOrWhiteSpace(viewUrl))
-            return await ListJobsAsync(ct: ct).ConfigureAwait(false);
+            return await ListJobsAsync(ct: ct, includeDescription: includeDescription).ConfigureAwait(false);
 
         var parent = new Uri(EnsureTrailingSlash(ResolveUrl(viewUrl, _baseUri).ToString()));
-        return await ListJobsAtAsync(parent, ct).ConfigureAwait(false);
+        return await ListJobsAtAsync(parent, ct, includeDescription).ConfigureAwait(false);
     }
 
-    private async Task<IReadOnlyList<JenkinsJob>> ListJobsAtAsync(Uri parent, CancellationToken ct)
+    private async Task<IReadOnlyList<JenkinsJob>> ListJobsAtAsync(
+        Uri parent,
+        CancellationToken ct,
+        bool includeDescription = false)
     {
-        var uri = new Uri(parent, "api/json?tree=jobs[name,url,color,_class,buildable]");
+        var fields = includeDescription
+            ? "jobs[name,url,color,_class,buildable,description]"
+            : "jobs[name,url,color,_class,buildable]";
+        var uri = new Uri(parent, "api/json?tree=" + fields);
         using var document = await GetJsonAsync(uri, ct).ConfigureAwait(false);
         var root = document.RootElement;
         if (!root.TryGetProperty("jobs", out var jobs) || jobs.ValueKind != JsonValueKind.Array)
@@ -826,8 +844,24 @@ public sealed class JenkinsClient : IDisposable
             ClassName = className,
             Color = GetString(element, "color"),
             IsFolder = IsFolderClass(className),
-            Buildable = GetBool(element, "buildable", !IsFolderClass(className))
+            Buildable = GetBool(element, "buildable", !IsFolderClass(className)),
+            Description = TrimListDescription(GetString(element, "description"))
         };
+    }
+
+    /// <summary>列表/搜索用描述上限，避免超大描述把每次列表响应撑大；详情接口仍返回完整描述。</summary>
+    private const int MaxListDescriptionChars = 4000;
+
+    private static string TrimListDescription(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length <= MaxListDescriptionChars)
+            return text ?? string.Empty;
+
+        var length = MaxListDescriptionChars;
+        // 避免把 UTF-16 代理对从中间切开，个别端点会因非法 UTF-16 返回 400。
+        if (length > 0 && char.IsHighSurrogate(text[length - 1]))
+            length--;
+        return text[..length] + "…";
     }
 
     private static bool IsFolderClass(string className)

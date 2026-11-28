@@ -35,6 +35,26 @@ public class JenkinsClientTests
     }
 
     [Fact]
+    public async Task List_jobs_can_include_descriptions_for_search()
+    {
+        using var handler = new StubHandler((_, _) => JsonResponse(
+            """
+            {
+              "jobs": [
+                { "name": "deploy", "url": "https://jenkins.example/job/deploy/", "_class": "org.jenkinsci.plugins.workflow.job.WorkflowJob", "buildable": true, "description": "发布到生产环境" }
+              ]
+            }
+            """));
+        using var client = CreateClient(handler);
+
+        var jobs = await client.ListJobsAsync(includeDescription: true);
+
+        var job = Assert.Single(jobs);
+        Assert.Equal("发布到生产环境", job.Description);
+        Assert.Contains("description", handler.Requests[0].Uri.Query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Reads_parameters_and_build_history()
     {
         using var handler = new StubHandler((_, _) => JsonResponse(

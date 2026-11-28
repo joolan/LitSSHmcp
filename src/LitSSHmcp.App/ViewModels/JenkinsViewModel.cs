@@ -24,6 +24,7 @@ public sealed class JenkinsJobNode : INotifyPropertyChanged
     private bool _isExpanded;
     private bool _isLoading;
     private bool _isLoaded;
+    private string? _normalizedDescription;
 
     public JenkinsJobNode(JenkinsJob job, Func<JenkinsJobNode, Task>? loadChildren = null)
     {
@@ -32,12 +33,32 @@ public sealed class JenkinsJobNode : INotifyPropertyChanged
     }
 
     public JenkinsJob Job { get; private set; }
-    internal void UpdateJob(JenkinsJob job) => Job = job;
+    internal void UpdateJob(JenkinsJob job)
+    {
+        // 5 秒轮询不带描述；保留初次加载/展开时取到的描述，避免搜索能力被轮询“洗掉”。
+        var description = string.IsNullOrEmpty(job.Description) ? Job.Description : job.Description;
+        Job = new JenkinsJob
+        {
+            Name = job.Name,
+            Path = job.Path,
+            Url = job.Url,
+            ClassName = job.ClassName,
+            Color = job.Color,
+            IsFolder = job.IsFolder,
+            Buildable = job.Buildable,
+            Description = description
+        };
+        _normalizedDescription = null;
+    }
+
     public string Name => Job.Name;
     public string Path => Job.Path;
     public string Url => Job.Url;
     public bool IsFolder => Job.IsFolder;
     public bool Buildable => Job.Buildable;
+
+    /// <summary>去 HTML/折叠空白后的描述，按需缓存；搜索每敲一个字都会用到。</summary>
+    public string NormalizedDescription => _normalizedDescription ??= JenkinsJobSearch.Normalize(Job.Description);
     public ObservableCollection<JenkinsJobNode> Children { get; } = new();
 
     public bool IsExpanded
@@ -125,11 +146,12 @@ public sealed record JenkinsBuildCompletedInfo(
 
 public sealed class JenkinsJobRow
 {
-    public JenkinsJobRow(JenkinsJobNode node, int depth, string statusKind)
+    public JenkinsJobRow(JenkinsJobNode node, int depth, string statusKind, string? searchSnippet = null)
     {
         Node = node;
         Depth = depth;
         StatusKind = statusKind;
+        SearchSnippet = searchSnippet ?? string.Empty;
     }
 
     public JenkinsJobNode Node { get; }
@@ -137,6 +159,13 @@ public sealed class JenkinsJobRow
     public string Name => Node.Name;
     public string Path => Node.Path;
     public bool IsFolder => Node.IsFolder;
+
+    /// <summary>搜索命中描述时截取的摘要；树/收藏/最近访问行为空。</summary>
+    public string SearchSnippet { get; }
+    public string SearchSubtitle => string.IsNullOrWhiteSpace(SearchSnippet) ? Path : SearchSnippet;
+    public string SearchTooltip => string.IsNullOrWhiteSpace(Node.Job.Description)
+        ? Path
+        : Path + "\n" + JenkinsJobSearch.Normalize(Node.Job.Description);
     public string ExpandGlyph => IsFolder ? Node.IsExpanded ? "⌄" : "›" : string.Empty;
     public Thickness Indent => new(Depth * 16, 0, 0, 0);
     public string StatusKind { get; }
@@ -274,6 +303,7 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
     private string _queueStatus = string.Empty;
     private bool _isQueueExpanded;
     private string _searchText = string.Empty;
+    private int _searchMatchedTotal;
     private int _sidebarTabIndex;
     private string? _recentPendingTopUrl;
     private long? _queueId;
@@ -609,9 +639,13 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
     public bool HasSearchResults => SearchResultCount > 0;
     public string SearchSummary => !HasSearch
         ? string.Empty
-        : SearchResultCount == 0
-            ? "没有匹配的任务"
-            : $"找到 {SearchResultCount} 个任务";
+        : SidebarTabIndex == 0 && _searchMatchedTotal > SearchResults.Count
+            ? $"找到 {_searchMatchedTotal} 个任务（已显示前 {SearchResults.Count} 个）"
+            : SearchResultCount == 0
+                ? SidebarTabIndex == 0
+                    ? "没有匹配的任务（仅搜索已加载的任务树）"
+                    : "没有匹配的任务"
+                : $"找到 {SearchResultCount} 个任务";
 
     public JenkinsJobDetail? SelectedJobDetail
     {
@@ -1065,6 +1099,7 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
     private void RebuildSearchResults()
     {
         SearchResults.Clear();
+        _searchMatchedTotal = 0;
         if (!HasSearch)
         {
             OnPropertyChanged(nameof(SearchResultCount));
@@ -1074,15 +1109,23 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
         }
 
         var keyword = SearchText.Trim();
+        var matches = new List<(JenkinsJobNode Node, int Score, string Snippet)>();
         foreach (var node in FlattenJobs(JobRoots))
         {
-            if (node.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
-                node.Path.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                SearchResults.Add(CreateJobRow(node, 0));
-                if (SearchResults.Count >= 200)
-                    break;
-            }
+            if (!JenkinsJobSearch.TryMatch(node.Job, node.NormalizedDescription, keyword, out var score, out var snippet))
+                continue;
+            matches.Add((node, score, snippet));
+        }
+
+        _searchMatchedTotal = matches.Count;
+        const int maxResults = 200;
+        foreach (var match in matches
+                     .OrderByDescending(item => item.Score)
+                     .ThenBy(item => item.Node.Name, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(item => item.Node.Path, StringComparer.OrdinalIgnoreCase)
+                     .Take(maxResults))
+        {
+            SearchResults.Add(new JenkinsJobRow(match.Node, 0, GetJobStatus(match.Node), match.Snippet));
         }
 
         OnPropertyChanged(nameof(SearchResultCount));
@@ -1100,12 +1143,12 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
         foreach (var item in Favorites)
         {
             if (MatchesRef(item, keyword))
-                FilteredFavorites.Add(CreateRefRow(item));
+                FilteredFavorites.Add(CreateRefRow(item, keyword));
         }
         foreach (var item in RecentJobs)
         {
             if (MatchesRef(item, keyword))
-                FilteredRecentJobs.Add(CreateRefRow(item));
+                FilteredRecentJobs.Add(CreateRefRow(item, keyword));
         }
 
         if (selectedTab is 1 or 2 && !string.IsNullOrWhiteSpace(selectedUrl))
@@ -1126,16 +1169,28 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
         OnPropertyChanged(nameof(SearchSummary));
     }
 
-    private static bool MatchesRef(JenkinsJobRef item, string keyword)
-        => keyword.Length == 0 ||
-           item.Display.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
-           item.Path.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+    private bool MatchesRef(JenkinsJobRef item, string keyword)
+    {
+        if (keyword.Length == 0)
+            return true;
 
-    private JenkinsJobRow CreateRefRow(JenkinsJobRef item)
+        // 收藏/最近访问本身只存名称+路径；任务已加载时补上描述一起匹配。
+        var node = FindJobNode(JobRoots, item.Url);
+        if (node is not null)
+            return JenkinsJobSearch.TryMatch(node.Job, node.NormalizedDescription, keyword, out _, out _);
+
+        return item.Display.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+               item.Path.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private JenkinsJobRow CreateRefRow(JenkinsJobRef item, string keyword)
     {
         var node = FindJobNode(JobRoots, item.Url);
         if (node is not null)
-            return new JenkinsJobRow(node, 0, GetJobStatus(node));
+        {
+            JenkinsJobSearch.TryMatch(node.Job, node.NormalizedDescription, keyword, out _, out var snippet);
+            return new JenkinsJobRow(node, 0, GetJobStatus(node), snippet);
+        }
 
         return new JenkinsJobRow(new JenkinsJobNode(new JenkinsJob
         {
@@ -1190,8 +1245,8 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
         try
         {
             var jobs = SelectedView is { IsAll: false } view
-                ? await _client.ListJobsInViewAsync(view.Url, ct)
-                : await _client.ListJobsAsync(ct: ct);
+                ? await _client.ListJobsInViewAsync(view.Url, ct, includeDescription: true)
+                : await _client.ListJobsAsync(ct: ct, includeDescription: true);
             JobRoots.ReplaceRange(jobs.Select(CreateNode));
             OnPropertyChanged(nameof(HasJobs));
             RebuildJobRows();
@@ -1248,7 +1303,7 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
 
         try
         {
-            var children = await _client.ListJobsAsync(node.Url);
+            var children = await _client.ListJobsAsync(node.Url, includeDescription: true);
             node.Children.Clear();
             foreach (var child in children)
                 node.Children.Add(CreateNode(child));
@@ -1989,7 +2044,7 @@ public sealed class JenkinsViewModel : INotifyPropertyChanged, IConfigReloadable
     {
         JobRoots.Clear();
         JobRows.Clear();
-        SearchResults.Clear();
+        RebuildSearchResults();
         OnPropertyChanged(nameof(HasJobs));
         _selectedRow = null;
         OnPropertyChanged(nameof(SelectedRow));

@@ -50,6 +50,19 @@ public class SqlFilterConfig
         @"\bcopy\b"
     };
 
+    /// <summary>
+    /// 资源消耗型函数：语法上仍是只读语句，但可能拖垮数据库（SLEEP / BENCHMARK / WAITFOR DELAY 等）。
+    /// 不作为 Sensitive/Blocked 硬拦截（有正当分析用途），由调用方写审计告警并在确认时提示用户。
+    /// </summary>
+    private static readonly Regex[] ExpensiveRegexes =
+    [
+        new(@"\bsleep\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+        new(@"\bpg_sleep\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+        new(@"\bbenchmark\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+        new(@"\bwaitfor\s+delay\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+        new(@"\bdbms_lock\s*\.\s*sleep\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)
+    ];
+
     private Regex[]? _compiledBlocked;
     private Regex[]? _compiledSensitive;
 
@@ -73,6 +86,16 @@ public class SqlFilterConfig
             .Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.Compiled))
             .ToArray();
         return _compiledSensitive.Any(r => r.IsMatch(sql));
+    }
+
+    /// <summary>是否含资源消耗型函数。先剥掉字符串字面量与注释，避免 'sleep(1)' 这类文本误报。</summary>
+    public static bool IsExpensive(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql))
+            return false;
+        var code = Regex.Replace(sql, @"'(?:''|[^'])*'", " ", RegexOptions.Singleline);
+        code = Regex.Replace(code, @"--[^\n]*|/\*[\s\S]*?\*/", " ", RegexOptions.Singleline);
+        return ExpensiveRegexes.Any(r => r.IsMatch(code));
     }
 
     public static bool IsMultiStatement(string sql)

@@ -20,6 +20,12 @@ public interface IAgentTool
     /// <summary>是否为本地工具（工作区文档、记忆、技能、落盘等，不经远程 MCP）。本地工具的调用轮次不计入「最大工具轮数」。</summary>
     bool IsLocal => false;
 
+    /// <summary>
+    /// 同轮多个调用必须串行执行（例如会弹人工确认窗、操作同一 UI 资源或共享可变状态的工具）。
+    /// 默认 false；并行调度只挑 ReadOnly &amp;&amp; !Destructive &amp;&amp; !RequiresSerialExecution 的调用。
+    /// </summary>
+    bool RequiresSerialExecution => false;
+
     /// <summary>提供给模型的工具声明（函数签名）。</summary>
     AITool Tool { get; }
 

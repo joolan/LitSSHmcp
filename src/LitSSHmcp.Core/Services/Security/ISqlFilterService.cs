@@ -13,6 +13,12 @@ public interface ISqlFilterService
 {
     SqlFilterResult CheckReadOnly(string sql);
     SqlFilterResult CheckWrite(string sql);
+
+    /// <summary>
+    /// 语法只读但资源消耗高的 SQL（SLEEP/BENCHMARK/WAITFOR DELAY）。默认实现基于统一规则，
+    ///  Fake/自定义过滤器无需重写；调用方只做告警与审计，不硬拦截。
+    /// </summary>
+    bool IsExpensive(string sql) => SqlFilterConfig.IsExpensive(sql);
 }
 
 public class SqlFilterService : ISqlFilterService

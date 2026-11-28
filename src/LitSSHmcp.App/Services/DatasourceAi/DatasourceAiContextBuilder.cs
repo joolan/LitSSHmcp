@@ -12,18 +12,55 @@ public sealed class DatasourceAiContextBuilder
     private const int MaxTableListChars = 12_000;
     private const int MaxResultChars = 12_000;
 
-    public DatasourceAiContextBuilder(IDatasourceDriverRegistry registry)
-        => _registry = registry;
+    /// <summary>表清单缓存（大库元数据大头；按 数据源+库 隔离）。DDL 变化在 TTL 内不可见，可用 forceRefresh 强制失效。</summary>
+    private readonly TtlCache<IReadOnlyList<DbTableInfo>> _tablesCache;
 
+    /// <summary>单表列缓存（按 数据源+库+表 隔离；切表只 miss 新表的列，表清单仍命中）。</summary>
+    private readonly TtlCache<IReadOnlyList<DbColumnInfo>> _columnsCache;
+
+    /// <summary>默认构造（生产路径）。测试可注入可控时钟的缓存实例。</summary>
+    public DatasourceAiContextBuilder(IDatasourceDriverRegistry registry)
+        : this(registry, null, null)
+    {
+    }
+
+    /// <summary>带缓存注入的构造（internal：参数类型 <see cref="TtlCache{T}"/> 是内部类型）。</summary>
+    internal DatasourceAiContextBuilder(
+        IDatasourceDriverRegistry registry,
+        TtlCache<IReadOnlyList<DbTableInfo>>? tablesCache,
+        TtlCache<IReadOnlyList<DbColumnInfo>>? columnsCache)
+    {
+        _registry = registry;
+        _tablesCache = tablesCache ?? new TtlCache<IReadOnlyList<DbTableInfo>>();
+        _columnsCache = columnsCache ?? new TtlCache<IReadOnlyList<DbColumnInfo>>();
+    }
+
+    /// <summary>
+    /// 构造 schema 摘要。表清单与单表列带 TTL 缓存，避免每次刷新上下文都全量查元数据；
+    /// <paramref name="forceRefresh"/> 为 true 时清空缓存重建（用户手动点「刷新」的语义）。
+    /// </summary>
     public async Task<string> BuildSchemaDigestAsync(
-        DatasourceAiScope scope, DbTableInfo? selectedTable, CancellationToken ct = default)
+        DatasourceAiScope scope, DbTableInfo? selectedTable, CancellationToken ct = default,
+        bool forceRefresh = false)
     {
         var driver = _registry.GetRequired(scope.Kind);
         if (driver is not IDatabaseExplorer explorer)
             return $"当前数据源类型 {scope.Kind} 不支持结构浏览。";
 
+        if (forceRefresh)
+        {
+            _tablesCache.Clear();
+            _columnsCache.Clear();
+        }
+
         var effective = scope.Effective;
-        var tables = await explorer.ListTablesAsync(effective, scope.Database, ct);
+        var tablesKey = $"{scope.DatasourceId}|{scope.Database}";
+        var tables = _tablesCache.TryGet(tablesKey);
+        if (tables is null)
+        {
+            tables = await explorer.ListTablesAsync(effective, scope.Database, ct);
+            _tablesCache.Set(tablesKey, tables);
+        }
         var sb = new StringBuilder();
         sb.AppendLine("【数据库作用域】");
         sb.AppendLine($"数据源：{scope.Datasource.Name}（{scope.Kind}）");
@@ -36,8 +73,14 @@ public sealed class DatasourceAiContextBuilder
                              string.Equals(t.Name, selectedTable.Name, StringComparison.OrdinalIgnoreCase) &&
                              string.Equals(t.Schema, selectedTable.Schema, StringComparison.OrdinalIgnoreCase))
                          ?? selectedTable;
-            var columns = await explorer.ListColumnsAsync(
-                effective, scope.Database, actual.Name, actual.Schema, ct);
+            var columnsKey = $"{scope.DatasourceId}|{scope.Database}|{actual.Schema}|{actual.Name}";
+            var columns = _columnsCache.TryGet(columnsKey);
+            if (columns is null)
+            {
+                columns = await explorer.ListColumnsAsync(
+                    effective, scope.Database, actual.Name, actual.Schema, ct);
+                _columnsCache.Set(columnsKey, columns);
+            }
             sb.AppendLine();
             sb.AppendLine($"【当前选中表】{actual.Display}");
             if (!string.IsNullOrWhiteSpace(actual.Comment))

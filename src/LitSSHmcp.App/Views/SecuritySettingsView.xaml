@@ -291,6 +291,12 @@
                 <TextBox Text="{Binding MaskingRules, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
                          Height="50" FontFamily="{DynamicResource AppFontMonoFamily}" Margin="0,0,0,8"
                          ToolTip="对 mysql_query 结果按列名脱敏后再返回给AI, 如: phone|mobile=phone   idcard=last4   email=email"/>
+                <TextBlock Text="留空时数据源 AI 仍启用内置默认规则（手机号/邮箱/证件号/密码令牌）；填写规则则完全以填写内容为准。"
+                           Foreground="{DynamicResource AppTextSecondaryBrush}"
+                           FontSize="{DynamicResource AppFontSizeCaption}" TextWrapping="Wrap" Margin="0,-4,0,4"/>
+                <TextBlock Text="建议为数据源 AI 单独配置只读数据库账号：SQL 过滤只是应用层闸门，不是数据库权限边界；SLEEP/BENCHMARK/WAITFOR DELAY 等资源消耗型语句仅在确认时提示并写审计，不会自动拦截。"
+                           Foreground="{DynamicResource AppWarningBrush}"
+                           FontSize="{DynamicResource AppFontSizeCaption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
             </StackPanel>
         </ScrollViewer>
 

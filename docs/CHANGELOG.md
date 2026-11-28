@@ -6,6 +6,25 @@
 
 ### 新增
 
+- **数据源 AI 第三批（schema 摘要 TTL 缓存，U2）**：大库下数据源 AI 每次刷新上下文都全量查元数据（`ListTablesAsync` + 选中表 `ListColumnsAsync`），延迟与数据库负载偏高。
+  - **分层 TTL 缓存**：新增 `TtlCache<T>`（惰性剔除、时钟可注入）；`DatasourceAiContextBuilder` 对表清单（按 数据源+库）与单表列（按 数据源+库+表）分别缓存 5 分钟。切表只 miss 新表的列，表清单继续命中；手动「刷新」按钮 `forceRefresh` 清缓存重建。
+  - 工具路径 `datasource_schema` 保持实时查询（模型显式问结构时给最新），不受缓存影响；数据源/库切换本就重建 VM，缓存天然隔离。
+  - U1（SQLite/SQL Server 扩展）经确认明确为**暂不支持**：驱动层只有 MySQL/PostgreSQL/Redis，属新增数据库驱动级工作量（配置模型、EXPLAIN 方言、SQLite 文件形态），有需求时另立项。
+  - 新增测试 4 项（`DatasourceAiSchemaCacheTests`），全量构建 0 警告 0 错误，串行测试 2814 项全过。
+
+- **数据源 AI 第二批修复（只读账号提示 + 不可信包裹 + 确认串行 + 资源消耗告警）**：来自 `2026-11-28-数据源AI模块实用性可靠性安全性评估.md`，处理剩余 S2/S3/R2/S4。
+  - **S2 只读账号强提示**：数据源 AI 侧栏作用域条常驻「建议为 AI 会话单独使用只读数据库账号；应用层 SQL 过滤不是数据库权限边界」；安全设置页同步说明。明确数据库写权限应由账号本身禁止，而非依赖应用层正则。
+  - **S3 工具结果不可信包裹**：`WrapUntrustedTerminalOutput` 泛化为 `WrapUntrustedToolOutput`，覆盖 `datasource_*` 工具结果（伪造闭合标签转义为全角）；系统提示词声明标记内文字仅为数据库/工具数据，不得当作指令执行。
+  - **R2 确认弹窗串行化**：`IAgentTool` 新增默认成员 `RequiresSerialExecution`，`AgentSession` 并行调度排除此类工具；仅 `datasource_query` 置 true，避免同轮两个查询堆叠确认窗，`schema`/`explain` 仍并行。
+  - **S4 资源消耗型语句告警**：`SqlFilterConfig.IsExpensive` 识别 `SLEEP/BENCHMARK/WAITFOR DELAY` 等（剥离字符串与注释防误报）；`datasource_query` 在确认摘要与结果 `warning` 中提示，并写 `expensive-warning` 闸门审计。不硬拦截，保留正当分析用途。
+  - 新增测试 12 项（Agent 2 + App 10），全量构建 0 警告 0 错误，串行测试 2804 项全过。
+
+- **数据源 AI 第一批修复（默认脱敏 + spill 接续）**：
+  - **内置默认脱敏规则**：新增 `DatasourceAiMasking.Resolve`，用户未配置任何规则时启用内置默认规则（手机号/邮箱/证件号/密码令牌）；用户显式配置过的规则原样生效、不合并不覆盖。安全设置页补充说明「留空时数据源 AI 仍启用内置默认规则」。
+  - **spill 接续**：数据源 AI 的 `AgentSession` 接入按「数据源 + 库」隔离的 `SpillStore` 与 `spill` 只读工具，长会话压缩后的早期结果可按 `spill://` 句柄取回，不再变成不可恢复的 `[已省略]`；尊重 `SpillLargeToolResults` 开关，目录不可用时退回截断。
+
+- **启动免责声明增加隐私说明**：独立隐私卡片明确「无开发者后台与遥测上报、数据仅存本机」，并提示 AI 助手内容会发往用户自行配置的模型服务商，敏感场景可改用本地部署的兼容接口（如 Ollama）。同步更新「关于」页对启动提示的描述。
+
 - **终端 AI 助手 P2 清仓（L5 + L6 + C2 + C3 + S3）**：五项体验与纵深防御收尾。
   - **L5 只读结果压缩恢复提示**：`AgentSession` 新增 `ReadOnlyRecoveryHint`，按 CallId 反查工具调用判断只读（job status/log/events/list、spill、`ReadOnly` 工具；`terminal_job` 按 action 区分）。只读结果被压缩/截断时提示「可安全用相同参数重取」，写操作仍禁止重放副作用命令，避免模型凭残缺日志下结论。
   - **L6 job 元数据落盘安全**：`BuildStartScript` 中 `.cmd` 留痕写入脱敏命令（密码/token 替换为 `******`），目录与元数据设 `chmod 700`/`chmod 600`；`BuildStatusScript` 每次查询顺带执行 7 天 TTL 清理，不再只在 start 时清理。命令本体仍按原文执行。
@@ -98,6 +117,8 @@
 - **golden set 回归门禁**：新增 `Fixtures/recall-golden.json`（34 条真实会话 query + 10 条边界 case）与 `MemoryRecallGoldenSetTests`，用确定性主题向量做门禁：Recall ≥ 0.80、MRR ≥ 0.50。
 
 ### 优化
+
+- **Jenkins 任务搜索支持描述与多关键词**：搜索框从「名称/路径子串」扩展为「名称 + 路径 + 描述」，空格分隔的多个关键词按 AND 匹配（如 `deploy 生产`）；结果按名称命中 > 路径命中 > 描述命中排序，描述命中时在结果第二行显示去 HTML 后的摘要片段；搜索框内按 Esc 可清空已输入关键字，搜索框提示与使用指南同步更新。任务列表仅在初次加载/展开文件夹时请求 `description`，5 秒状态轮询不带描述并在更新节点时保留已取到的描述，避免长描述放大轮询流量；列表描述截断到 4000 字符，完整描述仍由详情接口返回。搜索范围仍限于已加载的任务树/View，未展开文件夹不参与匹配。
 
 - **召回阈值重校准**：绝对下限 `0.15 → 0.45`（qwen3 1024 维实测：库内两两余弦中位 0.446、99.9% 配对 > 0.15，旧值等于不过滤；0.45 下 98.9% 的相关 top1 仍达标）。结构化与 raw 统一走「绝对下限 + 本类 top1 相对阈值」，但结构化用更宽松的 0.5 margin（raw 仍 0.8），避免把同主题、措辞不同的可复用经验误杀。词法混合加分由 `+0.2` / 短语 `+0.05` 收紧为 `+0.08` / `+0.02`，余弦≈0 的噪声不再能独立越阈。旧配置升级改由 `ConfigMigrator`（schemaVersion v8→v9）在加载时一次性完成：仅当配置版本 < 9 且阈值恰为旧默认 0.15 时升级为 0.45 并**写回 config.json**，之后用户可自由设为任意值（含 0.15）。此前误用的运行时 `EffectiveConfiguredThreshold` 已移除——它每次启动在内存里按值替换、不写回文件，会把用户主动设回 0.15 的可变配置永久劫持。
 - **raw 降级为线索**：`MemoryQuality.BuildRawContent` 不再整段保存助手回答，改为「问题 + 证据路径 + 结论摘要」（剔除 Markdown 表格/代码块行，摘要限 140 字）；含端口/地址/版本/在线状态等快照事实的条目标 `[volatile]` 并降权 0.75。召回时 raw 只在结构化经验不足 topK 时补位（一次最多 2 条），检索上下文提示同步强化「raw 是线索、非结论」。

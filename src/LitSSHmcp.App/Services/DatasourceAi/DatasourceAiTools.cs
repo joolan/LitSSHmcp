@@ -263,6 +263,8 @@ public sealed class DatasourceAiQueryTool : IAgentTool
     public bool ReadOnly => true;
     public string? ToolGroup => "datasource";
     public bool IsLocal => true;
+    /// <summary>该工具会弹人工确认窗；同轮多个调用必须串行，避免弹窗堆叠与焦点竞争。</summary>
+    public bool RequiresSerialExecution => true;
     public AITool Tool => _schema;
 
     private string Description =>
@@ -303,10 +305,19 @@ public sealed class DatasourceAiQueryTool : IAgentTool
             ? Math.Clamp(parsed, 1, 500)
             : 100;
 
+        // 资源消耗型语句语法上仍是只读，不硬拦截（有正当用途），但必须在确认前提示并留审计告警。
+        var expensive = _filter.IsExpensive(sql);
+        const string expensiveWarning = "⚠ 资源消耗型语句（SLEEP/BENCHMARK/WAITFOR DELAY 等），可能长时间占用数据库，请确认是否真的需要执行。";
+        var confirmSummary = $"数据源 {_scope.Datasource.Name} · 库 {_scope.Database}" +
+                             (expensive ? " · " + expensiveWarning : string.Empty);
+        if (expensive)
+            await AuditAsync(sql, CommandStatus.Executed, "expensive-warning",
+                "只读语句含资源消耗型函数，已在确认时提示用户", null, 0, AuditCategory.Gate);
+
         DatasourceAiSqlDecision decision;
         try
         {
-            decision = await _confirm(sql, $"数据源 {_scope.Datasource.Name} · 库 {_scope.Database}", ct);
+            decision = await _confirm(sql, confirmSummary, ct);
         }
         catch (OperationCanceledException)
         {
@@ -373,6 +384,7 @@ public sealed class DatasourceAiQueryTool : IAgentTool
                 note = result.Truncated
                     ? "本次只取回上限行数并被截断，真实总数未知；需要总数请执行 COUNT(*) 或聚合查询。"
                     : "本次查询已返回全部行；AI 摘要仍最多只包含前 20 行。",
+                warning = expensive ? expensiveWarning : null,
                 error = result.Error
             });
         }

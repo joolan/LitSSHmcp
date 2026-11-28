@@ -108,6 +108,10 @@
                     <ui:Button DockPanel.Dock="Right" Content="刷新" Padding="8,1" Margin="8,0,0,0"
                                Command="{Binding RefreshContextCommand}" ToolTip="重新读取当前库/表结构"/>
                 </DockPanel>
+                <TextBlock Text="建议为 AI 会话单独使用只读数据库账号；应用层 SQL 过滤不是数据库权限边界。"
+                           Foreground="{DynamicResource AppWarningBrush}"
+                           FontSize="{DynamicResource AppFontSizeMicro}" TextWrapping="Wrap" Margin="0,4,0,0"
+                           ToolTip="SLEEP/BENCHMARK 等资源消耗型语句只做提示与审计，不会自动拦截；写权限应由数据库账号本身禁止。"/>
             </StackPanel>
         </Border>
 

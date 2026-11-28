@@ -49,7 +49,7 @@
                         <Run Text="，可自由使用、修改、分发与商用，请保留原始版权与许可声明。"/>
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap" Margin="0,0,0,4"
-                               Text="启动时会展示无标题栏免责声明：本项目仅供学习交流，未经严格验证，请勿用于生产环境；只有“继续”会进入程序，关闭窗口或“不同意并退出”会退出；可选择“本月不再提示”，下个月会再次提示。"/>
+                               Text="启动时会展示无标题栏免责声明：本项目仅供学习交流，未经严格验证，请勿用于生产环境；并说明隐私立场——不设开发者后台、无遥测回传，AI 内容发往你在软件设置中自行填写的模型，敏感场景可改用本地大模型；只有“继续”会进入程序，关闭窗口或“不同意并退出”会退出；可选择“本月不再提示”，下个月会再次提示。"/>
                     <TextBlock Text="Copyright (c) 2026 LitSSH" Foreground="{DynamicResource AppTextSecondaryBrush}"/>
                 </StackPanel>
             </Border>

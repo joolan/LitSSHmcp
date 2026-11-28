@@ -36,6 +36,20 @@
                 </Border>
 
                 <Border Padding="12,10" Margin="0,0,0,10"
+                        Background="{DynamicResource AppAccentSubtleBrush}"
+                        BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="1"
+                        CornerRadius="{DynamicResource AppRadiusS}">
+                    <StackPanel>
+                        <TextBlock Text="隐私说明" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AppAccentBrush}" Margin="0,0,0,6"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,6"
+                                   Text="本程序没有开发者后台或遥测上报，不会将你的服务器信息、文件内容、对话记录或隐私数据回传给我们；配置、日志与历史数据均保存在本机。"/>
+                        <TextBlock TextWrapping="Wrap"
+                                   Text="使用 AI 助手时，相关内容会发送给你在本软件设置中自行填写的大模型服务商。若对此敏感，可将接口地址改为本地部署的大模型（如 Ollama 等兼容接口），数据即可留在本地。"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Padding="12,10" Margin="0,0,0,10"
                         Background="{DynamicResource AppWarningSubtleBrush}"
                         BorderBrush="{DynamicResource AppWarningBrush}" BorderThickness="1"
                         CornerRadius="{DynamicResource AppRadiusS}">

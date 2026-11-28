@@ -847,9 +847,11 @@ public sealed class AgentSession
             {
                 var results = new (bool Ok, string Text, long Ms)[calls.Count];
 
-                // 只读且非破坏性的调用并行执行（一次取证多台/多维时显著降延迟）；写/需审批/未知工具保持串行。
+                // 只读且非破坏性的调用并行执行（一次取证多台/多维时显著降延迟）；
+                // 写/需审批/未知工具，以及 RequiresSerialExecution 的工具（如会弹确认窗的 datasource_query）保持串行。
                 for (var i = 0; i < calls.Count; i++)
-                    if (_toolsByName.TryGetValue(calls[i].Name, out var meta) && meta.ReadOnly && !meta.Destructive)
+                    if (_toolsByName.TryGetValue(calls[i].Name, out var meta) &&
+                        meta.ReadOnly && !meta.Destructive && !meta.RequiresSerialExecution)
                         parallelIndices.Add(i);
 
                 if (parallelIndices.Count > 1)
@@ -2225,10 +2227,14 @@ public sealed class AgentSession
     /// <summary>mcp_usage_guide 是参考文档，默认 4000 字符会把路由段截掉；单独放宽到 8000（summary 模式已控制在 8000 内）。</summary>
     private const int GuideResultMaxChars = 8000;
 
-    /// <summary>终端工具结果统一包裹不可信标记；转义输出中伪造的闭合标签，防止模型把工具输出当成角色边界指令。</summary>
-    internal static string WrapUntrustedTerminalOutput(string toolName, string text)
+    /// <summary>
+    /// 远端/外部数据源工具结果统一包裹不可信标记；转义输出中伪造的闭合标签，防止模型把工具输出当成角色边界指令。
+    /// 覆盖 terminal_*（远程主机）与 datasource_*（数据库内容），两类都是「别人写的数据」。
+    /// </summary>
+    internal static string WrapUntrustedToolOutput(string toolName, string text)
     {
-        if (!toolName.StartsWith("terminal_", StringComparison.OrdinalIgnoreCase))
+        if (!toolName.StartsWith("terminal_", StringComparison.OrdinalIgnoreCase) &&
+            !toolName.StartsWith("datasource_", StringComparison.OrdinalIgnoreCase))
             return text;
         var escaped = text
             .Replace("<untrusted_output", "＜untrusted_output", StringComparison.OrdinalIgnoreCase)
@@ -2236,10 +2242,14 @@ public sealed class AgentSession
         return "<untrusted_output>\n" + escaped + "\n</untrusted_output>";
     }
 
+    /// <summary>终端侧历史入口，保留给既有测试与调用点。</summary>
+    internal static string WrapUntrustedTerminalOutput(string toolName, string text)
+        => WrapUntrustedToolOutput(toolName, text);
+
     /// <summary>把工具结果按 <see cref="AgentConfig.ToolResultMaxChars"/> 截断后再放入上下文（完整结果仍推送给界面）。
     /// 日志类工具保留尾部（最新日志），其余保留头部；若启用落盘，超大结果写入文件并只放预览 + <c>spill://</c> 句柄。</summary>
     private string BuildToolResultContextText(string toolName, string resultText)
-        => WrapUntrustedTerminalOutput(toolName, BuildToolResultContextTextCore(toolName, resultText));
+        => WrapUntrustedToolOutput(toolName, BuildToolResultContextTextCore(toolName, resultText));
 
     private string BuildToolResultContextTextCore(string toolName, string resultText)
     {

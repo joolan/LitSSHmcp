@@ -138,7 +138,7 @@ public sealed class TerminalAiTool : IAgentTool
                     executed = true,
                     executedVia = "configured-sudo-channel",
                     exitCode = fallback.ExitCode,
-                    output = Truncate(fallback.Output, 30000),
+                    output = Truncate(Safe(fallback.Output), 30000),
                     escalation = fallback.Escalation,
                     note = "PTY sudo 认证失败，已回退到服务器配置的提权通道执行；该通道不共享当前终端的 cwd/env/alias。"
                 });
@@ -154,8 +154,8 @@ public sealed class TerminalAiTool : IAgentTool
                 manualRequired = true,
                 command,
                 exitCode = result.ExitCode,
-                output = Truncate(result.Output, 12000),
-                error = result.Error + "；配置提权通道也失败：" + fallbackError,
+                output = Truncate(Safe(result.Output), 12000),
+                error = Safe(result.Error + "；配置提权通道也失败：" + fallbackError),
                 message = "可在确认框选择「在终端手动输入密码」，或点击步骤上的「填入终端」手动执行。"
             });
         }
@@ -169,14 +169,14 @@ public sealed class TerminalAiTool : IAgentTool
             executed = true,
             executedVia = "pty",
             exitCode = result.ExitCode,
-            output = Truncate(result.Output, 30000),
+            output = Truncate(Safe(result.Output), 30000),
             durationMs = (long)result.Duration.TotalMilliseconds,
             timedOut = result.TimedOut,
             busy = result.Busy,
             escalation = IsSudo
                 ? (_terminal.Server.SudoType == SudoType.None ? "none" : _terminal.Server.SudoType.ToString())
                 : "none",
-            error = result.Error
+            error = Safe(result.Error)
         });
     }
 
@@ -198,17 +198,9 @@ public sealed class TerminalAiTool : IAgentTool
 
     private static string Quote(string value) => "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
-    private static bool MentionsSudo(string command)
-    {
-        foreach (var token in command.Split(new[] { ' ', '\t', ';', '&', '|', '(', ')', '`' },
-                     StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (string.Equals(token, "sudo", StringComparison.Ordinal) ||
-                string.Equals(token, "su", StringComparison.Ordinal))
-                return true;
-        }
-        return false;
-    }
+    private static bool MentionsSudo(string command) => TerminalCommandSafety.MentionsSudo(command);
+
+    private string Safe(string? text) => TerminalCommandSafety.Redact(text, _terminal.Server);
 
     private static bool LooksLikeSessionExit(string command)
     {

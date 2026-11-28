@@ -82,6 +82,9 @@ public sealed class AgentSession
     /// <summary>不可恢复时的统一指引：界面轨迹是第一恢复来源，spill 检查是第二来源；绝不引导模型重放有副作用的命令。</summary>
     private const string ResultRecoveryHint = "完整结果见界面轨迹，不要重复执行有副作用的命令；可用 spill(action=\"list\") 检查是否有落盘句柄";
     private const string ToolResultOmitted = "[较早的工具结果已省略以节省上下文；" + ResultRecoveryHint + "]";
+    /// <summary>只读查询（job status/log、spill read、快照 get 等）重取无副作用，允许模型重新取数以恢复细节。</summary>
+    private const string ReadOnlyRecoveryHint = "此结果来自只读查询，可安全用相同参数重取以恢复细节；也可用 spill(action=\"list\") 检查落盘句柄";
+    private const string ReadOnlyToolResultOmitted = "[较早的只读工具结果已省略以节省上下文；" + ReadOnlyRecoveryHint + "]";
     private const string SummaryPromptPrefix = "以下是更早对话的摘要(仅供参考, 以实际工具结果为准):\n";
 
     /// <summary>Graph-RAG 单轮最长等待时间；超时跳过本轮注入，不阻塞对话。</summary>
@@ -1259,7 +1262,7 @@ public sealed class AgentSession
                     {
                         // WaitableJobAdapter（长任务 Job 模型设计 §3.9）：job_start 返回运行中的 jobId 时，
                         // harness 内部退避轮询 job_status 直至终态再取 job_result 回填——模型只看到一次工具调用。
-                        var awaitedText = await TryAwaitJobResultAsync(name, resultText, progress, ct);
+                        var awaitedText = await TryAwaitJobResultAsync(name, resultText, arguments, progress, ct);
                         if (awaitedText is not null)
                             resultText = awaitedText;
                         return (true, resultText, stopwatch.ElapsedMilliseconds);
@@ -1325,29 +1328,77 @@ public sealed class AgentSession
     private const int MaxConsecutivePollFailures = 3;
 
     /// <summary>
-    /// job_start 返回运行中的 jobId 时进入等待循环：harness 内部轮询 job_status（不经过模型），
-    /// 状态变化转发 ToolProgress；终态取 job_result 作为工具结果回填模型；超时返回 partial+jobId；
-    /// 用户停止时联动 job_cancel（任务优雅终止而非弃置）。非 job_start 或已完成的调用返回 null。
+    /// job_start / terminal_job(start) 返回运行中的 jobId 时进入等待循环：harness 内部轮询状态（不经过模型），
+    /// 状态变化转发 ToolProgress；终态取结果（MCP: job_result，终端: action=log）回填模型；超时返回 partial+jobId；
+    /// 用户停止时联动取消（任务优雅终止而非弃置）。其他工具或已完成的调用返回 null。
     /// </summary>
     private async Task<string?> TryAwaitJobResultAsync(string toolName, string resultText,
-        IProgress<AgentEvent>? progress, CancellationToken ct)
+        IDictionary<string, object?>? arguments, IProgress<AgentEvent>? progress, CancellationToken ct)
     {
-        if (!string.Equals(toolName, "job_start", StringComparison.Ordinal))
-            return null;
-
         var jobId = ReadJsonStringField(resultText, "jobId");
         if (string.IsNullOrEmpty(jobId))
             return null;
-        // job_start(wait=true) 已同步完成时直接使用其结果；JobStartDto 没有 completed 字段，
-        // 必须以 state 判断终态（否则会多轮询一次并可能覆盖原结果）。
-        var state = ReadJsonStringField(resultText, "state");
-        if (state is "succeeded" or "failed" or "cancelled" or "orphaned")
-            return null;
 
-        if (!_toolsByName.TryGetValue("job_status", out var statusTool) ||
-            !_toolsByName.TryGetValue("job_result", out var resultTool))
-            return null; // job 工具面被裁剪：退化为立即返回 jobId（模型可自行决定后续动作）
+        if (string.Equals(toolName, "job_start", StringComparison.Ordinal))
+        {
+            // job_start(wait=true) 已同步完成时直接使用其结果；JobStartDto 没有 completed 字段，
+            // 必须以 state 判断终态（否则会多轮询一次并可能覆盖原结果）。
+            var state = ReadJsonStringField(resultText, "state");
+            if (state is "succeeded" or "failed" or "cancelled" or "orphaned")
+                return null;
+            if (!_toolsByName.TryGetValue("job_status", out var statusTool) ||
+                !_toolsByName.TryGetValue("job_result", out var resultTool))
+                return null; // job 工具面被裁剪：退化为立即返回 jobId（模型可自行决定后续动作）
 
+            return await AwaitJobLoopAsync(toolName, jobId, resultText,
+                statusTool, id => new Dictionary<string, object?> { ["jobId"] = id },
+                resultTool, id => new Dictionary<string, object?> { ["jobId"] = id },
+                text => ReadJsonStringField(text, "state"),
+                s => s is "succeeded" or "failed" or "cancelled" or "orphaned",
+                _toolsByName.GetValueOrDefault("job_cancel"),
+                id => new Dictionary<string, object?> { ["jobId"] = id },
+                id => $"可稍后用 job_status(jobId=\"{id}\") 确认状态、job_result(jobId=\"{id}\") 获取完整结果，或 job_cancel(jobId=\"{id}\") 停止。",
+                progress, ct);
+        }
+
+        if (string.Equals(toolName, "terminal_job", StringComparison.Ordinal))
+        {
+            // 只对 start 进入等待；status/log/cancel 的返回同样带 jobId，不能让模型手动查询被意外阻塞。
+            var action = arguments is not null && arguments.TryGetValue("action", out var value)
+                ? value?.ToString()
+                : null;
+            if (!string.Equals(action, "start", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (!_toolsByName.TryGetValue("terminal_job", out var jobTool))
+                return null;
+            return await AwaitJobLoopAsync(toolName, jobId, resultText,
+                jobTool, id => new Dictionary<string, object?> { ["action"] = "status", ["jobId"] = id },
+                jobTool, id => new Dictionary<string, object?> { ["action"] = "log", ["jobId"] = id, ["tailLines"] = 200 },
+                text => ReadJsonStringField(text, "state"),
+                s => s is "COMPLETED" or "FAILED" or "UNKNOWN",
+                jobTool,
+                id => new Dictionary<string, object?> { ["action"] = "cancel", ["jobId"] = id },
+                id => $"可稍后用 terminal_job(action=status, jobId=\"{id}\") 确认状态、terminal_job(action=log, jobId=\"{id}\") 读取日志，或 terminal_job(action=cancel, jobId=\"{id}\") 停止。",
+                progress, ct,
+                finalize: (state, text) => state == "UNKNOWN"
+                    ? "[结果未知：进程不在且无退出码，请结合日志判断；不要重跑有副作用的命令]\n" + text
+                    : text);
+        }
+
+        return null;
+    }
+
+    /// <summary>可等待 job 的统一轮询循环；工具差异通过参数注入，terminal_job 与 MCP job_start 共用退避/预算/取消链路。</summary>
+    private async Task<string?> AwaitJobLoopAsync(
+        string toolName, string jobId, string originalText,
+        IAgentTool statusTool, Func<string, IDictionary<string, object?>> statusArguments,
+        IAgentTool resultTool, Func<string, IDictionary<string, object?>> resultArguments,
+        Func<string, string?> readState, Func<string, bool> isTerminalState,
+        IAgentTool? cancelTool, Func<string, IDictionary<string, object?>>? cancelArguments,
+        Func<string, string> resumeHint,
+        IProgress<AgentEvent>? progress, CancellationToken ct,
+        Func<string, string, string>? finalize = null)
+    {
         var waitSeconds = Math.Clamp(_config.JobWaitTimeoutSeconds, 1, 7200);
         // 墙钟预算联动：等待时长不得超过本次运行的剩余预算（旧实现等待最长 900s 期间预算失效）。
         var budgetLimited = false;
@@ -1386,11 +1437,9 @@ public sealed class AgentSession
             return true;
         }
 
-        string PollInterruptedResult() => resultText +
+        string PollInterruptedResult() => originalText +
             $"\n[轮询中断({consecutivePollFailures}次)] job {jobId} {lastPollAction}失败：{lastPollError}；" +
-            $"任务仍在后台执行（最后状态 {lastState}），未取消；" +
-            $"可稍后用 job_status(jobId=\"{jobId}\") 确认状态、job_result(jobId=\"{jobId}\") 获取完整结果，" +
-            $"或 job_cancel(jobId=\"{jobId}\") 停止。";
+            $"任务仍在后台执行（最后状态 {lastState}），未取消；{resumeHint(jobId)}";
 
         try
         {
@@ -1398,12 +1447,11 @@ public sealed class AgentSession
             {
                 ct.ThrowIfCancellationRequested();
                 if (DateTime.UtcNow >= deadline)
-                    return resultText +
+                    return originalText +
                         (budgetLimited
-                            ? $"\n[墙钟预算耗尽({waitSeconds}s)] 任务 {jobId} 仍在后台执行（状态 {lastState}），未取消；" +
-                              $"可稍后用 job_result(jobId=\"{jobId}\") 获取完整结果，或 job_cancel(jobId=\"{jobId}\") 停止。"
-                            : $"\n[job 等待超时({waitSeconds}s)] 任务 {jobId} 仍在后台执行（状态 {lastState}），未取消；" +
-                              $"可稍后用 job_result(jobId=\"{jobId}\") 获取完整结果，或 job_cancel(jobId=\"{jobId}\") 停止。");
+                            ? $"\n[墙钟预算耗尽({waitSeconds}s)]"
+                            : $"\n[job 等待超时({waitSeconds}s)]") +
+                        $" 任务 {jobId} 仍在后台执行（状态 {lastState}），未取消；{resumeHint(jobId)}";
 
                 await Task.Delay(delay, ct);
                 if (delay < maxDelay)
@@ -1412,10 +1460,7 @@ public sealed class AgentSession
                 string statusText;
                 try
                 {
-                    statusText = await InvokeJobToolTextAsync(statusTool, new Dictionary<string, object?>
-                    {
-                        ["jobId"] = jobId
-                    }, ct);
+                    statusText = await InvokeJobToolTextAsync(statusTool, statusArguments(jobId), ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -1424,22 +1469,20 @@ public sealed class AgentSession
                 }
                 consecutivePollFailures = 0;
                 lastPollError = null;
-                lastState = ReadJsonStringField(statusText, "state") ?? lastState;
+                lastState = readState(statusText) ?? lastState;
                 var done = ReadJsonIntField(statusText, "progressDone");
                 var total = ReadJsonIntField(statusText, "progressTotal");
                 progress?.Report(new AgentEvent(AgentEventKind.ToolProgress,
                     Text: total > 0 ? $"job {jobId} {lastState} {done}/{total}" : $"job {jobId} {lastState}",
                     ToolName: toolName));
 
-                if (lastState is "succeeded" or "failed" or "cancelled" or "orphaned")
+                if (isTerminalState(lastState))
                 {
                     try
                     {
-                        var finalText = await InvokeJobToolTextAsync(resultTool, new Dictionary<string, object?>
-                        {
-                            ["jobId"] = jobId
-                        }, ct);
-                        return string.IsNullOrWhiteSpace(finalText) ? statusText : finalText;
+                        var finalText = await InvokeJobToolTextAsync(resultTool, resultArguments(jobId), ct);
+                        var text = string.IsNullOrWhiteSpace(finalText) ? statusText : finalText;
+                        return finalize?.Invoke(lastState, text) ?? text;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -1453,18 +1496,21 @@ public sealed class AgentSession
         catch (OperationCanceledException)
         {
             // 用户停止：联动取消后台任务（尽力而为，失败不掩盖原始取消）
-            await TryCancelJobAsync(jobId);
+            if (cancelTool is not null && cancelArguments is not null)
+                await TryCancelJobAsync(jobId, cancelTool, cancelArguments(jobId));
             throw;
         }
     }
 
-    private async Task TryCancelJobAsync(string jobId)
+    private async Task TryCancelJobAsync(string jobId, IAgentTool? tool = null,
+        IDictionary<string, object?>? arguments = null)
     {
         try
         {
-            if (_toolsByName.TryGetValue("job_cancel", out var cancelTool))
-                await cancelTool.InvokeAsync(new Dictionary<string, object?> { ["jobId"] = jobId },
-                    CancellationToken.None);
+            tool ??= _toolsByName.GetValueOrDefault("job_cancel");
+            arguments ??= new Dictionary<string, object?> { ["jobId"] = jobId };
+            if (tool is not null)
+                await tool.InvokeAsync(arguments, CancellationToken.None);
         }
         catch
         {
@@ -2112,7 +2158,8 @@ public sealed class AgentSession
     {
         var result = Messages[index].Contents.OfType<FunctionResultContent>().FirstOrDefault();
         var resultText = result?.Result?.ToString();
-        if (result is null || string.IsNullOrEmpty(resultText) || resultText == ToolResultOmitted)
+        if (result is null || string.IsNullOrEmpty(resultText) ||
+            resultText == ToolResultOmitted || resultText == ReadOnlyToolResultOmitted)
             return;
 
         var handle = ExtractSpillHandle(resultText);
@@ -2122,13 +2169,43 @@ public sealed class AgentSession
             catch { handle = null; }
         }
 
+        // 只读查询（job status/log、spill read、快照 get 等）重取无副作用：
+        // 一律禁止重取会让模型凭残缺日志下结论，这里给出"可安全重取"的例外提示。
+        var readOnly = IsReadOnlyRefetchable(result.CallId);
+        var hint = readOnly ? ReadOnlyRecoveryHint : ResultRecoveryHint;
         var replacement = handle is null
-            ? ToolResultOmitted
-            : $"[较早的工具结果已压缩; 完整内容已写入 spill://{handle}; 需要时用 spill(action=\"read\", handle=\"spill://{handle}\", offset, limit) 分段读取，不要重复执行原命令]";
+            ? (readOnly ? ReadOnlyToolResultOmitted : ToolResultOmitted)
+            : $"[较早的工具结果已压缩; 完整内容已写入 spill://{handle}; 需要时用 spill(action=\"read\", handle=\"spill://{handle}\", offset, limit) 分段读取；{hint}]";
         Messages[index] = new ChatMessage(ChatRole.Tool, new AIContent[]
         {
             new FunctionResultContent(result.CallId, replacement)
         });
+    }
+
+    /// <summary>按 CallId 反查本会话的工具调用，判断结果是否来自"可安全重取"的只读查询。</summary>
+    private bool IsReadOnlyRefetchable(string? callId)
+    {
+        if (string.IsNullOrEmpty(callId))
+            return false;
+        for (var i = Messages.Count - 1; i >= 0; i--)
+        {
+            foreach (var call in Messages[i].Contents.OfType<FunctionCallContent>())
+            {
+                if (!string.Equals(call.CallId, callId, StringComparison.Ordinal))
+                    continue;
+                // terminal_job 是混合工具：仅只读查询动作可安全重取；start/cancel 有副作用。
+                if (string.Equals(call.Name, "terminal_job", StringComparison.Ordinal))
+                {
+                    var action = call.Arguments?["action"]?.ToString();
+                    return action is "status" or "log" or "list";
+                }
+                // 通用 job/spill 查询工具天然只读。
+                if (call.Name is "job_status" or "job_result" or "job_events" or "job_list" or "spill")
+                    return true;
+                return _toolsByName.TryGetValue(call.Name, out var tool) && tool.ReadOnly;
+            }
+        }
+        return false;
     }
 
     private static string? ExtractSpillHandle(string? text)
@@ -2148,10 +2225,26 @@ public sealed class AgentSession
     /// <summary>mcp_usage_guide 是参考文档，默认 4000 字符会把路由段截掉；单独放宽到 8000（summary 模式已控制在 8000 内）。</summary>
     private const int GuideResultMaxChars = 8000;
 
+    /// <summary>终端工具结果统一包裹不可信标记；转义输出中伪造的闭合标签，防止模型把工具输出当成角色边界指令。</summary>
+    internal static string WrapUntrustedTerminalOutput(string toolName, string text)
+    {
+        if (!toolName.StartsWith("terminal_", StringComparison.OrdinalIgnoreCase))
+            return text;
+        var escaped = text
+            .Replace("<untrusted_output", "＜untrusted_output", StringComparison.OrdinalIgnoreCase)
+            .Replace("</untrusted_output", "＜/untrusted_output", StringComparison.OrdinalIgnoreCase);
+        return "<untrusted_output>\n" + escaped + "\n</untrusted_output>";
+    }
+
     /// <summary>把工具结果按 <see cref="AgentConfig.ToolResultMaxChars"/> 截断后再放入上下文（完整结果仍推送给界面）。
     /// 日志类工具保留尾部（最新日志），其余保留头部；若启用落盘，超大结果写入文件并只放预览 + <c>spill://</c> 句柄。</summary>
     private string BuildToolResultContextText(string toolName, string resultText)
+        => WrapUntrustedTerminalOutput(toolName, BuildToolResultContextTextCore(toolName, resultText));
+
+    private string BuildToolResultContextTextCore(string toolName, string resultText)
     {
+        // 只读工具被截断时允许重取（重取无副作用）；写操作一律禁止重放。
+        var recovery = IsReadOnlyToolByName(toolName) ? ReadOnlyRecoveryHint : ResultRecoveryHint;
         var max = ToolResultBudget.Resolve(toolName, _config.ToolResultMaxChars);
         if (max > 0 && toolName.Equals("mcp_usage_guide", StringComparison.OrdinalIgnoreCase))
             max = Math.Max(max, GuideResultMaxChars);
@@ -2189,13 +2282,18 @@ public sealed class AgentSession
 
         var fallbackSummary = ToolResultSummaryBuilder.Build(toolName, resultText, Math.Min(max, 3000));
         if (fallbackSummary.Length > 0)
-            return fallbackSummary + "\n…[原始结果已按工具预算压缩; " + ResultRecoveryHint + "]";
+            return fallbackSummary + "\n…[原始结果已按工具预算压缩; " + recovery + "]";
 
         return tail
             ? $"[前 {resultText.Length - max} 字符已截断, 以下为最新内容]\n" + TextTruncate.Tail(resultText, max) +
-              $"\n…[" + ResultRecoveryHint + "]"
-            : TextTruncate.Head(resultText, max) + $"\n…[已截断 {resultText.Length - max} 字符，" + ResultRecoveryHint + "]";
+              $"\n…[" + recovery + "]"
+            : TextTruncate.Head(resultText, max) + $"\n…[已截断 {resultText.Length - max} 字符，" + recovery + "]";
     }
+
+    /// <summary>按工具名判断只读查询（不含 terminal_job 这类混合工具，它需按 action 判定）。</summary>
+    private bool IsReadOnlyToolByName(string toolName) =>
+        toolName is "job_status" or "job_result" or "job_events" or "job_list" or "spill" ||
+        (_toolsByName.TryGetValue(toolName, out var tool) && tool.ReadOnly);
 
     /// <summary>
     /// 快照类结果落盘时附加 section 索引，减少模型对同一文件反复 grep。

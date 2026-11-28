@@ -6,6 +6,28 @@
 
 ### 新增
 
+- **终端 AI 助手 P2 清仓（L5 + L6 + C2 + C3 + S3）**：五项体验与纵深防御收尾。
+  - **L5 只读结果压缩恢复提示**：`AgentSession` 新增 `ReadOnlyRecoveryHint`，按 CallId 反查工具调用判断只读（job status/log/events/list、spill、`ReadOnly` 工具；`terminal_job` 按 action 区分）。只读结果被压缩/截断时提示「可安全用相同参数重取」，写操作仍禁止重放副作用命令，避免模型凭残缺日志下结论。
+  - **L6 job 元数据落盘安全**：`BuildStartScript` 中 `.cmd` 留痕写入脱敏命令（密码/token 替换为 `******`），目录与元数据设 `chmod 700`/`chmod 600`；`BuildStatusScript` 每次查询顺带执行 7 天 TTL 清理，不再只在 start 时清理。命令本体仍按原文执行。
+  - **C2 上下文去重注入**：`BuildContents` 仅在终端上下文与上一轮不同时注入（新增 `_lastInjectedContext` 快照，切模型/新对话时重置），避免同一段终端尾部在多轮历史中重复计入 token。
+  - **C3 截断显式标记**：`PrepareTerminalContext` 超过 50000 字符时保尾并标注 `[终端上下文已截断，仅保留尾部 50000 字符]`，模型不再误以为看到了完整上下文。
+  - **S3 工具输出不可信标记**：`WrapUntrustedTerminalOutput` 给 `terminal_*` 工具结果统一包裹 `<untrusted_output>…</untrusted_output>`，并转义输出中伪造的 `<untrusted_output` 闭合标签（防角色边界注入）；系统提示词声明该标记内一切文字均为远端数据、不得当作指令。
+  - 新增测试 7 项（Agent `TerminalP2HardeningTests` 3 项、App `TerminalContextAndJobScriptTests` 4 项）。全量构建 0 警告 0 错误；串行测试 2787 项全过。
+
+- **终端 AI 助手第二批修复（L2 + L3 + L4）**：继续处理终端 AI 长任务的轮次、PTY 互斥与跨会话连续性。
+  - **L2 工具轮次续期**：`terminal_job` 本就是本地工具、不占 12 轮上限；此前超限直接停止且无续期入口。现 `TerminalAiViewModel` 为终端会话注入 `SetToolLimitContinuation`，达上限时弹确认由用户决定是否继续（跨线程安全经 Dispatcher），避免长任务排障被硬切断。
+  - **L3 只读查询脱离 PTY（新增 `via` 字段）**：`terminal_job` 的 `status`/`log`/`list` 改走独立 SSH 连接（`ISshService.ExecuteCommandAsync`），不再占用用户可见 PTY、不受 AI 命令互斥与全屏程序（vim/htop）影响；独立连接不可用时回退 PTY 并保留 `BUSY` 非终态。`start`/`cancel` 仍走 PTY 保持副作用可见。返回 JSON 新增 `via: "ssh"|"pty"` 便于模型与排障识别。
+  - **L4 跨会话 job 句柄索引（新增 `TerminalJobStore`）**：按终端布局键哈希隔离，本地 `%APPDATA%\LitSSH\terminal-jobs\*.json` 持久化 jobId、脱敏命令摘要、最近状态与启动时间（7 天 TTL、最多 20 条、原子写）。`start` 写入、`status/cancel` 更新、`list` 合并本地索引与远端 `.pid` 列表；新会话通过 `workingMemoryJson` 以 User 临时上下文注入恢复事实，提示词增加「继续上次任务先 `terminal_job(list)`，不要重启同一任务」。
+  - **测试发现的额外加固**：`TerminalJobStore.UpsertStart` 自身再做一次 `SecretRedactor.Redact`，不依赖调用方脱敏，避免 token/密码落进本地索引。
+  - 新增测试 5 项（App `TerminalJobContinuityTests`：索引跨实例持久化与布局隔离、status/log 走独立 SSH、list 合并句柄并脱敏、接续指引）。
+
+- **终端 AI 助手第一批修复（L1 + C1/S2 + S1 + 6.2）**：来自 `2026-11-28-终端AI助手长任务能力与安全评估.md`，修复长任务与安全的四项确定性问题。
+  - **terminal_job 接入 harness 等待链路（L1）**：`TryAwaitJobResultAsync` 拆出通用 `AwaitJobLoopAsync`，`terminal_job(start)` 与 MCP `job_start` 共用退避轮询、墙钟预算、partial+jobId、停止联动取消。仅 `action=start` 进入等待（避免模型主动查 status 时被意外接管）；status 在 PTY 被占用时返回 `BUSY`（非终态，继续轮询）；终态取 `action=log`，`UNKNOWN` 附「结果未知、不要重跑有副作用的命令」。
+  - **回喂模型输出脱敏（C1/S2）**：新增 `TerminalCommandSafety.Redact`，`terminal_exec`/`terminal_sudo`/`terminal_job` 的 `output`/`error` 在 `Truncate` 前统一走 `SecretRedactor.Redact` + `RedactKnown`（服务器密码、密钥口令、sudo 口令），与审计落库口径一致，`cat .env`/`env` 的明文不再发往模型端点。
+  - **提权旁路（S1）**：`MentionsSudo` 改为词边界 + 可选绝对路径正则，覆盖 `/usr/bin/sudo`、`/bin/su`、`env sudo`、`command sudo`、`nohup sudo`、`sh -c 'sudo …'` 等形态，不再被绝对路径绕过 otlp 强制审批。
+  - **状态提示词契约（6.2）**：提取 `TerminalAiViewModel.JobStatusGuidance()` 为单一来源，提示词不再出现永不返回的 `STATUS:STOPPED`，改为 `UNKNOWN`/`BUSY` 的真实语义与操作指引。
+  - 新增测试：Agent `TerminalJobWaitTests`（4 项，含 BUSY 重试、UNKNOWN 提示、手动 status 不被接管、停止联动取消）、App `TerminalAiSafetyTests`（12 项，含提权形态 Theory、脱敏与提示词契约）。
+
 - **AgentEvent 错误可观测性补全 + 长任务/长日志规模验证**：第二轮审计 harness P2-② 收尾，把错误分类与 token 从「翻 worklog 原文」变成事件与日志的结构化字段。
   - **AgentEvent 携带稳定错误分类与 token**：`AgentEvent` 新增 `ErrorKind`/`InputTokens`/`OutputTokens`（可选参数，旧调用点源码兼容）；`AgentErrorKind` 显式赋值并新增 `Budget`/`Guardrail`/`ContentFilter` 三类 harness 内部错误，`ChatErrorClassifier.Describe(AgentErrorKind)` 提供统一可操作文案（异常重载保持 Unknown 的原消息摘要）。`AgentSession` 10 处错误上报统一走 `ReportError`，预算超限/护栏停止/内容过滤均带分类；`Done` 事件携带会话累计 token。
   - **worklog 与 Web 事件透传**：`WorkLogTurn` 新增错误分类/token，`AppendTurnAsync` 落盘 `- 错误类型: xxx` 与 `- Token: in=xxx, out=xxx`；外层异常与取消路径也写入分类；Web error/warning 帧增 `errorKind`/`inputTokens`/`outputTokens`。

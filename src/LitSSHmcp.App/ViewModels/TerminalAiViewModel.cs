@@ -665,6 +665,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         sb.AppendLine("系统会自动召回与本服务器相关的历史经验，仅供参考；端口/路径/版本/配置值可能与其他服务器不同，必须先用命令核实，不要直接套用其他机器的结论。");
         sb.AppendLine("对话较长时，每轮会附上「任务工作记忆」，其中是本会话较早命令的要点；它只用于提醒，路径/版本/数值仍要用命令重新确认，不要凭记忆编造。");
         sb.AppendLine("你只能使用 terminal_exec、terminal_sudo、terminal_job 三个工具，不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库或任何其他工具。");
+        sb.AppendLine("每轮只发起一个工具调用，等结果返回后再决定下一步；不要在一次回复里并行调用多个工具（终端命令本身会串行执行）。");
         sb.AppendLine("terminal_exec 在当前用户可见的 SSH 终端 PTY 中执行，共享当前 cwd/env/alias/后台任务；terminal_sudo 用于提权。");
         sb.AppendLine("每次只提交一条会自行结束的命令；不要使用 vim/top/tail -f/watch/REPL 等交互式或长驻命令。");
         sb.AppendLine("构建、下载、长脚本等长任务使用 terminal_job(action=start)，随后用 status/log/cancel 管理；不要用 terminal_exec 长时间等待。");

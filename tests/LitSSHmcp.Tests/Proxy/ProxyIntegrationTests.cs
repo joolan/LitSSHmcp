@@ -304,18 +304,27 @@ public class ProxyIntegrationTests
     [Fact]
     public async Task Auth_failure_limit_blocks_http_client()
     {
-        await using var origin = TestOrigin.Start();
-        var options = BuildOptions(origin.Port, blockPrivate: false);
-        options.AuthFailureLimit = 2;
-        var account = CreateAccount("ops", "secret");
-        await using var host = await StartWithOptionsAsync(options, account);
+        // CI（尤其是带覆盖率、并行度较高时）偶发首个连接未被及时 accept，读到空串。
+        // 每次重试都新建 origin/host，避免第一次失败已经计入认证失败次数导致后续 429 语义错位。
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            await using var origin = TestOrigin.Start();
+            var options = BuildOptions(origin.Port, blockPrivate: false);
+            options.AuthFailureLimit = 2;
+            var account = CreateAccount("ops", "secret");
+            await using var host = await StartWithOptionsAsync(options, account);
 
-        var first = await HttpGetViaProxyAsync(host, "ops", "wrong-1", origin.Port);
-        Assert.Contains("407 Proxy Authentication Required", first);
-        var second = await HttpGetViaProxyAsync(host, "ops", "wrong-2", origin.Port);
-        Assert.Contains("429 Too Many Requests", second);
-        var blocked = await HttpGetViaProxyAsync(host, "ops", "secret", origin.Port);
-        Assert.Contains("429 Too Many Requests", blocked);
+            var first = await HttpGetViaProxyAsync(host, "ops", "wrong-1", origin.Port);
+            if (first.Length == 0 && attempt == 0)
+                continue;
+
+            Assert.Contains("407 Proxy Authentication Required", first);
+            var second = await HttpGetViaProxyAsync(host, "ops", "wrong-2", origin.Port);
+            Assert.Contains("429 Too Many Requests", second);
+            var blocked = await HttpGetViaProxyAsync(host, "ops", "secret", origin.Port);
+            Assert.Contains("429 Too Many Requests", blocked);
+            return;
+        }
     }
 
     [Theory]

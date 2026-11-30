@@ -51,15 +51,81 @@ public static class ChatErrorClassifier
         return AgentErrorKind.Unknown;
     }
 
-    public static bool IsTransient(Exception ex) => Classify(ex) is
-        AgentErrorKind.RateLimit or AgentErrorKind.Timeout or AgentErrorKind.Network or AgentErrorKind.Server;
+    public static bool IsTransient(Exception ex)
+    {
+        var kind = Classify(ex);
+        if (kind is AgentErrorKind.RateLimit or AgentErrorKind.Timeout or
+            AgentErrorKind.Network or AgentErrorKind.Server)
+            return true;
+
+        // 少数 OpenAI 兼容网关把并发/频率限制返回成 400 而不是 429：
+        // 只有响应体明确是并发/频率语义时才重试，普通参数错误仍立即失败。
+        return kind == AgentErrorKind.BadRequest &&
+               ProviderDetail(ex) is { } detail &&
+               IsConcurrencyLimit(detail);
+    }
 
     public static string Describe(Exception ex)
     {
         var kind = Classify(ex);
         // Unknown 保留原始异常摘要（UI 连接失败提示依赖它），其余稳定分类走统一映射。
-        return kind == AgentErrorKind.Unknown ? "调用失败：" + Short(ex.Message) : Describe(kind);
+        if (kind == AgentErrorKind.Unknown)
+            return "调用失败：" + Short(ex.Message);
+
+        var text = Describe(kind);
+        // 4xx/429 只给泛化提示时用户无法判断是模型名、上下文超限还是并发/参数问题；
+        // 附带 provider 返回的原文（截断），但绝不拼接请求体或凭据。
+        if (kind is AgentErrorKind.BadRequest or AgentErrorKind.RateLimit)
+        {
+            var detail = ProviderDetail(ex);
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                if (kind == AgentErrorKind.BadRequest && IsContextOverflow(detail))
+                    text = "上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型";
+                text += " · " + Short(detail, 300);
+            }
+        }
+        return text;
     }
+
+    /// <summary>从 provider 错误响应提取可展示的简短原因；优先响应体，回退异常消息。</summary>
+    private static string? ProviderDetail(Exception ex)
+    {
+        if (ex is not ClientResultException cre)
+            return null;
+        try
+        {
+            var content = cre.GetRawResponse()?.Content?.ToString();
+            if (!string.IsNullOrWhiteSpace(content))
+                return content.Trim();
+        }
+        catch
+        {
+            // 响应未缓冲时 Content 会抛 InvalidOperationException，回退消息即可。
+        }
+        return string.IsNullOrWhiteSpace(cre.Message) ? null : cre.Message;
+    }
+
+    /// <summary>识别常见的“上下文超限”文案，给出比“检查模型名/参数”更可操作的提示。</summary>
+    internal static bool IsContextOverflow(string text) =>
+        text.Contains("context length", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("maximum context", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("context window", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("too many tokens", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("prompt is too long", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("上下文长度", StringComparison.Ordinal) ||
+        text.Contains("超出上下文", StringComparison.Ordinal) ||
+        text.Contains("上下文超限", StringComparison.Ordinal);
+
+    /// <summary>识别少数网关用 400 表达的并发/频率限制，避免误把参数错误当限流重试。</summary>
+    internal static bool IsConcurrencyLimit(string text) =>
+        text.Contains("concurrent", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("concurrency", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("too many requests", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("rate-limit", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("并发", StringComparison.Ordinal) ||
+        text.Contains("频率", StringComparison.Ordinal);
 
     public static string Describe(AgentErrorKind kind) => kind switch
     {
@@ -76,5 +142,10 @@ public static class ChatErrorClassifier
         _ => "调用失败"
     };
 
-    private static string Short(string text) => text.Length <= 200 ? text : text[..200];
+    private static string Short(string? text, int max = 200)
+    {
+        var value = string.Join(' ', (text ?? string.Empty)
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return value.Length <= max ? value : value[..max] + "…";
+    }
 }

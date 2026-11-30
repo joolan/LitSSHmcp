@@ -152,6 +152,10 @@
 
 ### 修复
 
+- **4xx/429 错误提示无法定位原因**：此前 `ChatErrorClassifier` 对 400/404/422 只显示「请求被拒(4xx)：检查模型名/参数是否正确」，把上下文超限、工具消息格式、provider 并发限制等完全不同的原因混在一起。现在附加 provider 响应体（截断到 300 字，不含请求体/凭据）；识别到 `context length` / `too many tokens` / `prompt is too long` 等文案时直接提示「上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型」。429 也会附带响应体，便于区分限流与请求内容问题。少数网关把并发/频率限制返回成 400：仅当响应体明确包含 `concurrent` / `too many requests` / `rate limit` / `并发` / `频率` 时才按瞬时错误退避重试，普通参数或工具格式 400 仍立即失败。
+
+- **终端 AI 单轮多个工具调用增加 4xx 风险**：终端工具本身串行执行，但模型仍可能在一次回复里生成多个 `tool_calls`；部分 OpenAI 兼容 provider 对多工具调用历史更敏感。终端 AI 系统提示现在明确「每轮只发起一个工具调用，等结果返回后再决定下一步」，与串行执行一致，也减少单次请求体积。
+
 - **CI NuGet 审计导致 restore 失败（NU1902 / NU1903）**：`Microsoft.Data.SqlClient` 7.1.1 传递引入的 `System.Security.Cryptography.Pkcs` 9.0.18（net9/net10）/ 8.0.1（net8）命中 GHSA-846f-f764-76mx（High）与 GHSA-2fmv-rv2c-59x7（Moderate），在 `TreatWarningsAsErrors` 下使 CI restore 直接失败。升级 `Microsoft.Data.SqlClient` 至 7.1.2、`System.Security.Cryptography.ProtectedData` 至 9.0.23，传递解析为已修复的 Pkcs 8.0.2 / 9.0.21，并消除 NU1605 包降级；`dotnet list package --vulnerable --include-transitive` 已无易受攻击包。
 
 - **远程 SQLite 测试连接正常但工作台 0 表**：原实现依赖 SSH 命令 stdin 把 SQL 送给 `sqlite3`，在部分 SSH.NET/sshd 组合下 `sqlite3` 会先看到 EOF 直接退出（退出码 0、无输出），被解析成“成功但 0 行”。现在远程 SQLite 改为**把 SQL 作为 `sqlite3` 参数直接执行**（与手工命令一致），前置 `PRAGMA query_only=ON`，每次查询只发起一条 SSH 命令，既避开 stdin/管道差异，也显著降低目标限流压力。同时 `SshService.ExecuteStreamingAsync` 的 stdin 写入时序也修正，供其他 stdin 场景使用；测试连接会显示表数，工作台远程空表时提示检查 remotePath/权限/WAL。

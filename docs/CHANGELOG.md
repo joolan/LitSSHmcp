@@ -9,7 +9,7 @@
 - **SQLite 远程 SSH 文件（第一期只读）**：数据源新增 `sqliteLocation`（`LocalFile` / `RemoteSsh`）、`remoteServerId`、`remotePath`、可选 `remoteSqlite3Path`；远程模式通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+ `-json`；路径留空使用 PATH，多版本环境可指定独立高版本），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致，每次查询一条 SSH 命令），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，不下载整库。新增 `IRemoteSqliteExecutor` / `RemoteSqliteExecutor`，`SqliteDriver` 的本机与远程分支共用对象浏览、视图定义、执行计划与诊断；远程写统一拒绝，MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`。安全加固：硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；远程路径固定、扩展名校验；MCP 授权目标同时校验 `ds:<id>` 与 `ssh:<serverId>`；数据源编辑页支持本机/远程切换、SSH 服务器与远程路径，远程强制只读；远程表/视图/列/索引/外键/视图定义使用 30 秒短 TTL 缓存，工作台「刷新对象」清空缓存，降低 SSH 命令频率与目标限流压力。测试新增 `RemoteSqliteExecutorTests`（25 项）与 `SqliteMetadataCacheTests`（2 项）并同步配置/工具/安全文档。
 
 - **SQL Server 数据源正式接入（SQLite / SQL Server 扩展第 3 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2 之后；复用第 2 批方言基础设施，桌面 AI 与 MCP 通用 SQL 工具同步放开。
-  - **驱动与连接**：Core 新增 `Microsoft.Data.SqlClient 7.1.1`（`ProtectedData` 随之升至 9.0.18 消除传递降级）；新增 `SqlServerConnectionProvider`（复用限流租约 + SSH 隧道，仅 SQL 账号认证，SslMode→Encrypt/TrustServerCertificate 映射，隧道下强制信任证书并禁池，`instanceName` 命名实例校验）与 `SqlServerDriver`（`IDatasourceDriver` + `IDatabaseExplorer` + `ISchemaObjectExplorer`：`sys.*` catalog 元数据、DMV 诊断、`SHOWPLAN_XML` 执行计划 finally 复位、`ReadRow` 归一化 Guid/TimeSpan/DateTimeOffset/SqlDecimal）。
+  - **驱动与连接**：Core 新增 `Microsoft.Data.SqlClient 7.1.2`（`ProtectedData` 同步升至 9.0.23，避免传递降级并修复 Pkcs 审计告警）；新增 `SqlServerConnectionProvider`（复用限流租约 + SSH 隧道，仅 SQL 账号认证，SslMode→Encrypt/TrustServerCertificate 映射，隧道下强制信任证书并禁池，`instanceName` 命名实例校验）与 `SqlServerDriver`（`IDatasourceDriver` + `IDatabaseExplorer` + `ISchemaObjectExplorer`：`sys.*` catalog 元数据、DMV 诊断、`SHOWPLAN_XML` 执行计划 finally 复位、`ReadRow` 归一化 Guid/TimeSpan/DateTimeOffset/SqlDecimal）。
   - **配置与 UI**：`DataSourceConfig.InstanceName`（纳入 `DatasourceEffective` 逐字段复制）；编辑页类型下拉加 SQL Server、默认端口 1433、命名实例输入框；显示名/工作台白名单/管理页右键菜单/空态提示全链路放开。
   - **执行计划与 AI**：`SqlPlanParser.ParseSqlServerXml` 解析 ShowplanXML 的 RelOp 树；工作台计划分支拆到 `DbWorkbenchViewModel.SqlServer.cs` 守行数预算；数据源 AI 类型显示名与 T-SQL 方言提示词（`[schema].[name]` / `@pN` / 分页优先 `TOP`、明确 2012+ 才用 `OFFSET…FETCH` / `N'…'`、禁用 EXEC/OPENROWSET 等）。
   - **MCP**：通用 `sql_query`/`sql_execute` 经注册表自动派发到 SQL Server，`sql_execute` 可用（SQLite 仍只读）；无需新增专属工具。
@@ -151,6 +151,8 @@
 - **golden set 回归门禁**：新增 `Fixtures/recall-golden.json`（34 条真实会话 query + 10 条边界 case）与 `MemoryRecallGoldenSetTests`，用确定性主题向量做门禁：Recall ≥ 0.80、MRR ≥ 0.50。
 
 ### 修复
+
+- **CI NuGet 审计导致 restore 失败（NU1902 / NU1903）**：`Microsoft.Data.SqlClient` 7.1.1 传递引入的 `System.Security.Cryptography.Pkcs` 9.0.18（net9/net10）/ 8.0.1（net8）命中 GHSA-846f-f764-76mx（High）与 GHSA-2fmv-rv2c-59x7（Moderate），在 `TreatWarningsAsErrors` 下使 CI restore 直接失败。升级 `Microsoft.Data.SqlClient` 至 7.1.2、`System.Security.Cryptography.ProtectedData` 至 9.0.23，传递解析为已修复的 Pkcs 8.0.2 / 9.0.21，并消除 NU1605 包降级；`dotnet list package --vulnerable --include-transitive` 已无易受攻击包。
 
 - **远程 SQLite 测试连接正常但工作台 0 表**：原实现依赖 SSH 命令 stdin 把 SQL 送给 `sqlite3`，在部分 SSH.NET/sshd 组合下 `sqlite3` 会先看到 EOF 直接退出（退出码 0、无输出），被解析成“成功但 0 行”。现在远程 SQLite 改为**把 SQL 作为 `sqlite3` 参数直接执行**（与手工命令一致），前置 `PRAGMA query_only=ON`，每次查询只发起一条 SSH 命令，既避开 stdin/管道差异，也显著降低目标限流压力。同时 `SshService.ExecuteStreamingAsync` 的 stdin 写入时序也修正，供其他 stdin 场景使用；测试连接会显示表数，工作台远程空表时提示检查 remotePath/权限/WAL。
 

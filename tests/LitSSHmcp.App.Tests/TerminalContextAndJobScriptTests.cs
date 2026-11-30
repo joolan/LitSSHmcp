@@ -9,6 +9,15 @@ namespace LitSSHmcp.App.Tests;
 public class TerminalContextAndJobScriptTests
 {
     [Fact]
+    public void Spill_step_shows_action_handle_and_pattern()
+    {
+        var step = new TerminalAiStep("spill",
+            """{"action":"grep","handle":"spill://abc.txt","pattern":"error"}""", false);
+
+        Assert.Equal("spill grep spill://abc.txt /error/", step.CommandText);
+    }
+
+    [Fact]
     public void Context_is_injected_only_when_changed()
     {
         Assert.True(TerminalAiViewModel.ShouldInjectContext("tail", null));

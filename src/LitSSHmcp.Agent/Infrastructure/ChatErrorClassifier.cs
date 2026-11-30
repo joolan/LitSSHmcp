@@ -146,6 +146,6 @@ public static class ChatErrorClassifier
     {
         var value = string.Join(' ', (text ?? string.Empty)
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return value.Length <= max ? value : value[..max] + "…";
+        return value.Length <= max ? value : TextTruncate.Head(value, max) + "…";
     }
 }

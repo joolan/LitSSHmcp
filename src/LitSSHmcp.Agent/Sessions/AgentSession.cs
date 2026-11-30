@@ -533,6 +533,11 @@ public sealed class AgentSession
         var jobQueryNudged = false;
         while (true)
         {
+            // 工具执行前检测到的纠偏提示不能直接插入历史：
+            // 此时 Messages 的最后一条是 assistant(tool_calls)，中间插 User 消息会让 provider
+            // 报 “Messages with role 'tool' must be a response to a preceding message with 'tool_calls'”。
+            // 先收集，等本轮所有 tool 结果回填后再追加。
+            var pendingNudges = new List<ChatMessage>();
             if (iteration >= maxIterations)
             {
                 if (_toolLimitContinuation is null)
@@ -681,8 +686,7 @@ public sealed class AgentSession
                     var nudge = new ChatMessage(ChatRole.User,
                         "检测到连续多轮相同本地工具入参（或同一 spill 句柄/动作）。不要继续重复 spill read/grep 同一个结果；" +
                         "请直接基于已有预览/片段回答，或改用工具的结构化参数（如 section/detail）一次取回所需数据。");
-                    Messages.Add(nudge);
-                    transientContext.Add(nudge);
+                    pendingNudges.Add(nudge);
                     progress?.Report(new AgentEvent(AgentEventKind.Warning,
                         Text: $"本地工具连续相同调用 {Math.Max(sameLocalRounds, sameSpillTargetRounds)} 轮，" +
                               "已提示模型停止反复读取（spill 同一目标 24 次将强制停止）。"));
@@ -718,8 +722,7 @@ public sealed class AgentSession
                         var nudge = new ChatMessage(ChatRole.User,
                             $"同一工具与入参已重复调用 {count} 次（{call.Name}）。请停止重复调用；" +
                             "改用不同的参数或更精确的查询（例如 spill 用 grep/json），或基于已有结果继续。");
-                        Messages.Add(nudge);
-                        transientContext.Add(nudge);
+                        pendingNudges.Add(nudge);
                         progress?.Report(new AgentEvent(AgentEventKind.Warning,
                             Text: $"检测到同一工具+入参重复调用 {count} 次（{call.Name}），已提示模型停止重复。"));
                     }
@@ -741,8 +744,7 @@ public sealed class AgentSession
                     var nudge = new ChatMessage(ChatRole.User,
                         $"本轮任务状态查询已调用 {jobQueryCalls} 次。长任务等待优先依赖 harness 自动等待；" +
                         "不要每轮都手动轮询，拿到足够状态后继续其它取证或直接汇总。");
-                    Messages.Add(nudge);
-                    transientContext.Add(nudge);
+                    pendingNudges.Add(nudge);
                     progress?.Report(new AgentEvent(AgentEventKind.Warning,
                         Text: $"任务状态查询已达 {jobQueryCalls} 次，已提示模型减少轮询（上限 {maxJobQueryCalls} 次）"));
                 }
@@ -759,10 +761,9 @@ public sealed class AgentSession
                 {
                     localBudgetNudged = true;
                     var nudge = new ChatMessage(ChatRole.User,
-                        $"本轮本地工具（spill/文档/计划等）已调用 {localToolCalls} 次。请不要继续无止境读取；" +
+                        $"本轮工具调用（含终端命令/本地读取）已 {localToolCalls} 次。请不要继续无止境读取；" +
                         "优先用 grep/json 精确定位，或基于已获取的关键信息给出结论。");
-                    Messages.Add(nudge);
-                    transientContext.Add(nudge);
+                    pendingNudges.Add(nudge);
                     progress?.Report(new AgentEvent(AgentEventKind.Warning,
                         Text: $"本轮本地工具调用已达 {localToolCalls} 次，已提示模型收敛（上限 {maxLocalToolCalls} 次）。"));
                 }
@@ -891,6 +892,13 @@ public sealed class AgentSession
                     }));
                     answered.Add(calls[i].CallId);
                     consecutiveFailures = ok ? 0 : consecutiveFailures + 1;
+                }
+
+                // 所有 tool 结果已回填，配对完整；此时再追加纠偏提示（User 角色，轮末移除）。
+                foreach (var nudge in pendingNudges)
+                {
+                    Messages.Add(nudge);
+                    transientContext.Add(nudge);
                 }
 
                 // 连续失败熔断：工具反复失败（含审批被拒）时不空转，提前结束本轮。
@@ -2273,7 +2281,10 @@ public sealed class AgentSession
             {
                 var handle = _spill.Save(toolName, resultText);
                 var lines = CountLines(resultText);
-                var summary = ToolResultSummaryBuilder.Build(toolName, resultText, Math.Min(max, 3000));
+                var summaryBudget = ToolResultBudget.IsTerminalTool(toolName)
+                    ? max
+                    : Math.Min(max, 3000);
+                var summary = ToolResultSummaryBuilder.Build(toolName, resultText, summaryBudget);
                 var preview = summary.Length > 0
                     ? summary
                     : (tail
@@ -2290,7 +2301,10 @@ public sealed class AgentSession
             }
         }
 
-        var fallbackSummary = ToolResultSummaryBuilder.Build(toolName, resultText, Math.Min(max, 3000));
+        var fallbackBudget = ToolResultBudget.IsTerminalTool(toolName)
+            ? max
+            : Math.Min(max, 3000);
+        var fallbackSummary = ToolResultSummaryBuilder.Build(toolName, resultText, fallbackBudget);
         if (fallbackSummary.Length > 0)
             return fallbackSummary + "\n…[原始结果已按工具预算压缩; " + recovery + "]";
 

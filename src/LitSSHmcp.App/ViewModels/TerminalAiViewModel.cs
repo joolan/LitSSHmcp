@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows;
@@ -524,7 +525,19 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
 
         var provider = _provider ?? throw new InvalidOperationException("未找到可用模型。");
         var client = ChatClientFactory.Create(provider);
-        var tools = new IAgentTool[]
+
+        var cfg = _config;
+        cfg.EnableSubAgent = false;
+        cfg.AutoSubAgentRouting = false;
+        cfg.ReadOnly = false;
+        cfg.MaxToolIterations = Math.Min(Math.Max(1, cfg.MaxToolIterations), 12);
+        // 终端诊断输出通常远大于通用工具；抬高本会话的预览预算（超出后仍走 spill 句柄）。
+        // 0=用户显式要求不截断，保持 0，不强行套 12k。
+        if (cfg.ToolResultMaxChars > 0)
+            cfg.ToolResultMaxChars = Math.Max(cfg.ToolResultMaxChars, 12_000);
+
+        var spill = CreateSpillStore(cfg);
+        var tools = new List<IAgentTool>
         {
             new TerminalAiTool(_terminal, _runner, _filter, _audit,
                 _approval, () => AutoApproveEnabled, sudo: false),
@@ -533,26 +546,23 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
             new TerminalJobTool(_terminal, _runner, _filter, _audit,
                 _approval, () => AutoApproveEnabled, _jobStore)
         };
-
-        var cfg = _config;
-        cfg.EnableSubAgent = false;
-        cfg.AutoSubAgentRouting = false;
-        cfg.ReadOnly = false;
-        cfg.MaxToolIterations = Math.Min(Math.Max(1, cfg.MaxToolIterations), 12);
+        // 大输出落盘后模型可用 spill(read/grep/list) 按需取回，避免 4k 截断后反复重跑命令。
+        if (spill is not null)
+            tools.AddRange(SpillTools.Create(spill, cfg.ToolResultMaxChars));
 
         var providerPrices = provider.InputPricePerMTok > 0 || provider.OutputPricePerMTok > 0;
         var serverAsset = AssetNode.Ssh(_terminal.Server.Id);
         var server = _terminal.Server;
         var memory = _memory;
         _session = new AgentSession(
-            client, provider, tools, BuildSystemPrompt(), cfg,
+            client, provider, tools, BuildSystemPrompt(spill is not null), cfg,
             history: null,
             recall: memory is null
                 ? null
                 : (query, _, token) => MemoryEnabled
                     ? memory.RecallAsync(query, assetIds: new[] { serverAsset }, ct: token)
                     : Task.FromResult<string?>(null),
-            spill: null,
+            spill: spill,
             // 跨模型/新对话保留的 jobId 摘要以 User 临时上下文注入，避免放系统提示词被当成高权限指令。
             workingMemoryJson: _jobStore.BuildResumeFactsJson(),
             assetGraph: $"- {serverAsset} | {server.Name} | {server.Host}:{server.Port}",
@@ -582,6 +592,24 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
             return Task.FromResult(approved);
         });
         return _session;
+    }
+
+    /// <summary>终端 AI 的大输出落盘：复用通用 spill 目录/保留策略；按服务器隔离，避免读到其他服务器的输出。</summary>
+    private SpillStore? CreateSpillStore(AgentConfig cfg)
+    {
+        if (!cfg.SpillLargeToolResults)
+            return null;
+        try
+        {
+            var dir = string.IsNullOrWhiteSpace(cfg.SpillDir)
+                ? Path.Combine(ConfigPaths.AppDataDir, "spills")
+                : cfg.SpillDir;
+            return new SpillStore(dir, cfg.SpillRetentionDays, ownerUserId: "terminal-" + _terminal.Server.Id);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void UpdateUsage()
@@ -656,7 +684,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         !string.IsNullOrEmpty(context) &&
         !string.Equals(context, lastInjected, StringComparison.Ordinal);
 
-    private string BuildSystemPrompt()
+    private string BuildSystemPrompt(bool spillEnabled)
     {
         var server = _terminal.Server;
         var sb = new StringBuilder();
@@ -664,7 +692,13 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         sb.AppendLine($"服务器：{server.Name}（serverId={server.Id}，{server.Host}:{server.Port}）。");
         sb.AppendLine("系统会自动召回与本服务器相关的历史经验，仅供参考；端口/路径/版本/配置值可能与其他服务器不同，必须先用命令核实，不要直接套用其他机器的结论。");
         sb.AppendLine("对话较长时，每轮会附上「任务工作记忆」，其中是本会话较早命令的要点；它只用于提醒，路径/版本/数值仍要用命令重新确认，不要凭记忆编造。");
-        sb.AppendLine("你只能使用 terminal_exec、terminal_sudo、terminal_job 三个工具，不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库或任何其他工具。");
+        if (spillEnabled)
+        {
+            sb.AppendLine("终端命令输出很大时，上下文里只保留「命令/退出码 + 头尾摘要 + spill:// 句柄」；" +
+                          "需要完整内容或精确片段时，用本地 spill(action=\"read\"|\"grep\"|\"list\") 按需读取，" +
+                          "不要因为预览不全就重复执行同一条命令。");
+        }
+        sb.AppendLine("终端操作只能使用 terminal_exec、terminal_sudo、terminal_job；不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库等其它工具。");
         sb.AppendLine("每轮只发起一个工具调用，等结果返回后再决定下一步；不要在一次回复里并行调用多个工具（终端命令本身会串行执行）。");
         sb.AppendLine("terminal_exec 在当前用户可见的 SSH 终端 PTY 中执行，共享当前 cwd/env/alias/后台任务；terminal_sudo 用于提权。");
         sb.AppendLine("每次只提交一条会自行结束的命令；不要使用 vim/top/tail -f/watch/REPL 等交互式或长驻命令。");

@@ -1021,6 +1021,113 @@ public class AgentSessionTests
     }
 
     [Fact]
+    public async Task Tool_budget_nudge_is_appended_after_tool_results_and_keeps_pairing()
+    {
+        // 回归：本地工具纠偏提示曾在 tool_calls 与 tool 结果之间插入 User 消息，
+        // provider 会报 "Messages with role 'tool' must be a response to a preceding message with 'tool_calls'"。
+        var responses = new List<ChatResponse>();
+        for (var i = 0; i < 40; i++)
+        {
+            var call = new FunctionCallContent($"c{i}", "local_echo",
+                new Dictionary<string, object?> { ["i"] = i });
+            responses.Add(new ChatResponse(new List<ChatMessage>
+            {
+                new(ChatRole.Assistant, new AIContent[] { call })
+            }));
+        }
+        responses.Add(new ChatResponse(new List<ChatMessage> { new(ChatRole.Assistant, "done") }));
+
+        var client = new FakeChatClient(responses.ToArray());
+        var tool = new FakeTool("local_echo", "ok", readOnly: true, isLocal: true);
+        var config = new AgentConfig
+        {
+            MaxToolIterations = 5,
+            ContextLimit = 200,
+            ContextTokenLimit = 0,
+            AutoSummarize = false
+        };
+        var session = new AgentSession(client, new AgentProviderConfig { Model = "m", ApiKey = "k" },
+            new[] { tool }, "SYS", config);
+
+        await session.SendAsync("hi", null);
+
+        var request = client.Requests[^1];
+        AssertToolPairing(request);
+        Assert.Contains(request, m => m.Role == ChatRole.User && m.Text.Contains("本轮工具调用"));
+    }
+
+    [Fact]
+    public async Task Terminal_large_output_is_summarized_and_spilled()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "litssh-terminal-spill-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var spill = new SpillStore(dir, retentionDays: 0);
+            var output = "FIRST-LINE\n" + new string('x', 20_000) + "\nLAST-ERROR";
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ok = true,
+                command = "ss -lntup",
+                exitCode = 0,
+                output
+            });
+            var call = new FunctionCallContent("c1", "terminal_exec", new Dictionary<string, object?>());
+            var client = new FakeChatClient(
+                new ChatResponse(new List<ChatMessage>
+                {
+                    new(ChatRole.Assistant, new AIContent[] { call })
+                }),
+                new ChatResponse(new List<ChatMessage> { new(ChatRole.Assistant, "done") }));
+            var config = new AgentConfig
+            {
+                MaxToolIterations = 5,
+                ContextLimit = 50,
+                ContextTokenLimit = 0,
+                AutoSummarize = false,
+                ToolResultMaxChars = 4000
+            };
+            var session = new AgentSession(client, new AgentProviderConfig { Model = "m", ApiKey = "k" },
+                new[] { new FakeTool("terminal_exec", json, isLocal: true) }, "SYS", config, spill: spill);
+
+            await session.SendAsync("hi", null);
+
+            var toolMessage = Assert.Single(session.Messages, m => m.Role == ChatRole.Tool);
+            var text = Assert.IsType<FunctionResultContent>(toolMessage.Contents[0]).Result?.ToString();
+            Assert.NotNull(text);
+            Assert.Contains("spill://", text);
+            Assert.Contains("command=ss -lntup", text);
+            Assert.Contains("FIRST-LINE", text);
+            Assert.Contains("LAST-ERROR", text);
+            Assert.Contains("中间省略", text);
+            Assert.True(text.Length < 16_000, $"终端结果应走 12k 预览 + 句柄，实际 {text.Length}");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    private static void AssertToolPairing(IReadOnlyList<ChatMessage> messages)
+    {
+        for (var i = 0; i < messages.Count; i++)
+        {
+            if (messages[i].Role != ChatRole.Tool)
+                continue;
+            var groupStart = i;
+            while (groupStart > 0 && messages[groupStart - 1].Role == ChatRole.Tool)
+                groupStart--;
+            Assert.True(groupStart > 0, $"Tool 消息 {i} 前没有 assistant 消息");
+            var preceding = messages[groupStart - 1];
+            Assert.Equal(ChatRole.Assistant, preceding.Role);
+            var callIds = preceding.Contents.OfType<FunctionCallContent>()
+                .Select(c => c.CallId)
+                .ToHashSet(StringComparer.Ordinal);
+            var resultId = messages[i].Contents.OfType<FunctionResultContent>().First().CallId;
+            Assert.True(callIds.Contains(resultId), $"Tool 消息 {resultId} 缺少配对的 assistant 调用");
+        }
+    }
+
+    [Fact]
     public async Task Summarizes_dropped_turns_when_enabled()
     {
         var history = new List<ChatMessage>

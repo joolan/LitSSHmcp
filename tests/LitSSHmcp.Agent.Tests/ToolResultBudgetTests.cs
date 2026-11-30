@@ -1,4 +1,5 @@
 using LitSSHmcp.Agent;
+using System.Text.Json;
 using Xunit;
 
 namespace LitSSHmcp.Agent.Tests;
@@ -35,5 +36,38 @@ public class ToolResultBudgetTests
         Assert.Contains("最新", summary);
         Assert.Contains("line100", summary);
         Assert.DoesNotContain("line1\n", summary);
+    }
+
+    [Fact]
+    public void Resolves_terminal_budget_above_global_preview()
+    {
+        Assert.Equal(ToolResultBudget.TerminalChars, ToolResultBudget.Resolve("terminal_exec", 4000));
+        Assert.Equal(ToolResultBudget.TerminalChars, ToolResultBudget.Resolve("terminal_sudo", 4000));
+        Assert.Equal(ToolResultBudget.TerminalChars, ToolResultBudget.Resolve("terminal_job", 4000));
+        Assert.Equal(20000, ToolResultBudget.Resolve("terminal_exec", 20000));
+        Assert.Equal(0, ToolResultBudget.Resolve("terminal_exec", 0));
+    }
+
+    [Fact]
+    public void Terminal_summary_keeps_command_exit_and_head_tail()
+    {
+        var output = "FIRST-LINE\n" + new string('x', 9000) + "\nLAST-ERROR";
+        var json = JsonSerializer.Serialize(new
+        {
+            ok = false,
+            command = "dmesg",
+            exitCode = 1,
+            output
+        });
+
+        var summary = ToolResultSummaryBuilder.Build("terminal_exec", json, 2000);
+
+        Assert.Contains("command=dmesg", summary);
+        Assert.Contains("exit=1", summary);
+        Assert.Contains("失败", summary);
+        Assert.Contains("FIRST-LINE", summary);
+        Assert.Contains("LAST-ERROR", summary);
+        Assert.Contains("中间省略", summary);
+        Assert.True(summary.Length <= 2000, $"摘要不应超过预算，实际 {summary.Length}");
     }
 }

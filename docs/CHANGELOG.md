@@ -152,6 +152,8 @@
 
 ### 修复
 
+- **工具纠偏提示破坏 tool_calls/tool 结果配对（provider 400）**：本地工具达到 40 次、重复调用、任务轮询等场景原先会在 `assistant(tool_calls)` 与 `tool` 结果之间直接插入一条 User 提示，OpenAI 兼容 provider 会拒绝：`Messages with role 'tool' must be a response to a preceding message with 'tool_calls'`。现在先收集这些提示，等本轮所有 tool 结果回填后再追加；新增 40 轮本地工具回归用例，断言每条 tool 消息都能找到紧邻的 assistant 调用。
+
 - **4xx/429 错误提示无法定位原因**：此前 `ChatErrorClassifier` 对 400/404/422 只显示「请求被拒(4xx)：检查模型名/参数是否正确」，把上下文超限、工具消息格式、provider 并发限制等完全不同的原因混在一起。现在附加 provider 响应体（截断到 300 字，不含请求体/凭据）；识别到 `context length` / `too many tokens` / `prompt is too long` 等文案时直接提示「上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型」。429 也会附带响应体，便于区分限流与请求内容问题。少数网关把并发/频率限制返回成 400：仅当响应体明确包含 `concurrent` / `too many requests` / `rate limit` / `并发` / `频率` 时才按瞬时错误退避重试，普通参数或工具格式 400 仍立即失败。
 
 - **终端 AI 单轮多个工具调用增加 4xx 风险**：终端工具本身串行执行，但模型仍可能在一次回复里生成多个 `tool_calls`；部分 OpenAI 兼容 provider 对多工具调用历史更敏感。终端 AI 系统提示现在明确「每轮只发起一个工具调用，等结果返回后再决定下一步」，与串行执行一致，也减少单次请求体积。
@@ -163,6 +165,8 @@
 - **SQL Server 2008 工作台分页语法错误**：双击表预览/生成 SELECT 时不再对 2008(10.x) 生成 `OFFSET … FETCH NEXT`（该语法 2012+ 才支持）。第一页与样本查询统一改用 `TOP (n)`；后续页按服务器主版本号分流：2012+ 继续 `OFFSET…FETCH`，2008 及更早用 `TOP (offset+pageSize)` 后由客户端跳过前 offset 行。主版本号在读取数据库列表时顺带缓存，探测失败按旧版兼容处理，避免旧库再次报错；数据源 AI 的 T-SQL 提示词同步改为「优先 TOP，明确 2012+ 才用 OFFSET/FETCH」。
 
 ### 优化
+
+- **终端 AI 大输出预览提升 + spill 按需读取**：`terminal_exec` / `terminal_sudo` / `terminal_job` 的上下文预算从通用 4k 提高到 12k，超长输出改为「命令/退出码/状态 + 输出头尾摘要」，中间省略处明确提示行数；同时终端会话启用既有 `spill` 落盘，上下文附带 `spill://` 句柄，模型可用 `spill(action=read|grep|list)` 在本机分段读取或搜索完整输出，不再因为预览缺失反复重跑同一条命令。spill 输出仍先脱敏再落盘，遵循 `spillLargeToolResults` / `spillRetentionDays` 配置；目录不可用时自动退回纯截断；终端 spill 按服务器 ID 分子目录隔离，不会读到其他服务器的输出。
 
 - **终端 AI 会话工作记忆**：终端 AI 现在会把本会话执行过的 `terminal_exec` / `terminal_sudo` / `terminal_job` 结果压缩为最多 10 条「命令 + 退出码 + 首行输出或错误」要点，每轮作为临时工作记忆回灌，并在同一终端会话内跨目标保留；长对话被裁剪时即使滚动摘要没保留到细节，模型仍能看到早前命令与结论。要点只用于提醒，路径/版本/数值仍需重新执行命令核实；每轮最多约 3 KB（约 1k token），不改变工具权限与审批。
 

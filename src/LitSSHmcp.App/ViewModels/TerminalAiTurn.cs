@@ -12,7 +12,7 @@ public sealed class TerminalAiStep : INotifyPropertyChanged
     {
         Tool = tool;
         ArgsJson = argsJson ?? string.Empty;
-        CommandText = ExtractCommand(ArgsJson);
+        CommandText = ExtractCommand(tool, ArgsJson);
         Destructive = destructive;
     }
 
@@ -21,17 +21,28 @@ public sealed class TerminalAiStep : INotifyPropertyChanged
     public string CommandText { get; }
     public bool Destructive { get; }
 
-    private static string ExtractCommand(string argsJson)
+    private static string ExtractCommand(string tool, string argsJson)
     {
         if (string.IsNullOrWhiteSpace(argsJson))
             return string.Empty;
         try
         {
             using var doc = JsonDocument.Parse(argsJson);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("command", out var command) &&
-                command.ValueKind == JsonValueKind.String)
-                return command.GetString() ?? argsJson;
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("command", out var command) &&
+                    command.ValueKind == JsonValueKind.String)
+                    return command.GetString() ?? argsJson;
+
+                if (tool == "spill")
+                {
+                    var action = ReadString(doc.RootElement, "action") ?? "read";
+                    var handle = ReadString(doc.RootElement, "handle") ?? string.Empty;
+                    var pattern = ReadString(doc.RootElement, "pattern");
+                    var text = $"spill {action} {handle}".TrimEnd();
+                    return string.IsNullOrWhiteSpace(pattern) ? text : text + " /" + pattern + "/";
+                }
+            }
         }
         catch
         {
@@ -39,6 +50,11 @@ public sealed class TerminalAiStep : INotifyPropertyChanged
         }
         return argsJson;
     }
+
+    private static string? ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     private bool _isRunning = true;
     public bool IsRunning

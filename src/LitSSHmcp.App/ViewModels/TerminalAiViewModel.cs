@@ -566,6 +566,10 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
                 return cost < _budgetLimit;
             });
 
+        // 终端会话绑定单台服务器，事实（已执行的命令/退出码/关键输出）应跨追问保留；
+        // 通用助手仍按“新目标”清空，避免跨任务串味。
+        _session.WorkingMemory.ResetFactsOnNewGoal = false;
+
         // L2：12 轮用尽不再直接停止，交给用户确认续期（与通用助手一致）。
         _session.SetToolLimitContinuation((used, limit, _) =>
         {
@@ -659,6 +663,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         sb.AppendLine("你是 LitSSH 的服务器终端助手，绑定到单台 SSH 服务器。");
         sb.AppendLine($"服务器：{server.Name}（serverId={server.Id}，{server.Host}:{server.Port}）。");
         sb.AppendLine("系统会自动召回与本服务器相关的历史经验，仅供参考；端口/路径/版本/配置值可能与其他服务器不同，必须先用命令核实，不要直接套用其他机器的结论。");
+        sb.AppendLine("对话较长时，每轮会附上「任务工作记忆」，其中是本会话较早命令的要点；它只用于提醒，路径/版本/数值仍要用命令重新确认，不要凭记忆编造。");
         sb.AppendLine("你只能使用 terminal_exec、terminal_sudo、terminal_job 三个工具，不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库或任何其他工具。");
         sb.AppendLine("terminal_exec 在当前用户可见的 SSH 终端 PTY 中执行，共享当前 cwd/env/alias/后台任务；terminal_sudo 用于提权。");
         sb.AppendLine("每次只提交一条会自行结束的命令；不要使用 vim/top/tail -f/watch/REPL 等交互式或长驻命令。");

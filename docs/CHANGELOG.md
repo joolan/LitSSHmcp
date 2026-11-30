@@ -160,6 +160,8 @@
 
 ### 优化
 
+- **终端 AI 会话工作记忆**：终端 AI 现在会把本会话执行过的 `terminal_exec` / `terminal_sudo` / `terminal_job` 结果压缩为最多 10 条「命令 + 退出码 + 首行输出或错误」要点，每轮作为临时工作记忆回灌，并在同一终端会话内跨目标保留；长对话被裁剪时即使滚动摘要没保留到细节，模型仍能看到早前命令与结论。要点只用于提醒，路径/版本/数值仍需重新执行命令核实；每轮最多约 3 KB（约 1k token），不改变工具权限与审批。
+
 - **远程 SQLite 元数据短 TTL 缓存**：远程 SQLite 的表、视图、列、索引、外键和视图定义按数据源/路径缓存 30 秒；选表、展开表和来回切换复用缓存，工作台「刷新对象」会清空该数据源缓存。这样普通浏览只发极少量 SSH 命令，降低触发 `rate_limit_exceeded` 的概率；数据源 AI 的 `datasource_schema` 同样受益，但外部改表后最多滞后 30 秒。
 
 - **对象树支持查看视图 / 存储过程定义**：右键视图或存储过程选择「查看定义 (DDL)」，或双击存储过程，即可在只读代码窗口查看完整 DDL（行号、语法高亮、横向/纵向滚动条可拖动、可复制）。MySQL 用 `SHOW CREATE`，PostgreSQL 用 `pg_get_viewdef` / `pg_get_functiondef`（同名重载函数全部拼接），SQL Server 读取 `sys.sql_modules`（加密对象/权限不足时给出明确提示），SQLite 读取 `sqlite_master` 中的视图定义；新增 `ISchemaObjectDefinitionProvider` 可选能力，未实现的数据源类型会提示不支持。

@@ -238,6 +238,8 @@ public class UsageGuideTools
                 "'看有哪些数据库'→datasource_list, '测数据库能否连上'→datasource_test_connection, '查数据'→mysql_query(action=query), '改数据'→mysql_execute",
                 "'PG查数据'→postgres_query(action=query), 'PG改数据'→postgres_execute, 'PG体检'→postgres_query(action=diagnostics)",
                 "'查缓存/读key'→redis_read, '写缓存/删key/设过期'→redis_execute, 'Redis体检'→redis_diagnostics",
+                "sql_query 是通用 SQL 只读入口(action=query/explain/diagnostics), 按数据源类型自动派发, MySQL/PostgreSQL/SQLite 都可用; 新接入的 SQL 库无需再记新工具名",
+                "sql_execute 是通用 SQL 写入口(MySQL/PostgreSQL), SQLite 本期只读会返回 unsupported_type; 兼容别名 mysql_*/postgres_* 行为不变",
                 "datasource_list 返回 host/port/username 可以直接用于与应用日志中的连接串比对; type=redis 的数据源只能用 Redis 工具",
                 "mysql_query 统一只读入口: action=query 执行 SELECT/SHOW/EXPLAIN/DESC/WITH(单条, 结果最多1000行), action=explain 看执行计划, action=diagnostics 做整体诊断; 数据修改型CTE与 EXPLAIN ANALYZE <DML> 会被识别为写操作并拒绝(请改用 mysql_execute)",
                 "mysql_execute 用于 INSERT/UPDATE/DELETE/DDL, 会触发安全策略与用户审批; SQL 命令超时默认 30s(数据源 TimeoutSeconds 可调), 大批量写入请在语句内分批",

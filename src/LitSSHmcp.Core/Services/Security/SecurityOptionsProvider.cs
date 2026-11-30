@@ -178,7 +178,8 @@ public sealed class SecurityOptionsProvider : ISecurityOptionsProvider
 
         _enabled = config.Security?.Enabled ?? true;
         _commandFilter = config.Security?.CommandFilter ?? new CommandFilterConfig();
-        _sqlFilter = config.Security?.SqlFilter ?? new SqlFilterConfig();
+        // 合并而非替换：老用户保存过的配置也必须获得后续新增的内置安全规则。
+        _sqlFilter = SqlFilterConfig.MergeWithDefaults(config.Security?.SqlFilter);
         _scriptRisk = config.Security?.ScriptRules ?? new ScriptRiskConfig();
         _fileTransfer = config.Security?.FileTransfer ?? new FileTransferConfig();
         _sshHostKey = config.Security?.SshHostKey ?? new SshHostKeyConfig();

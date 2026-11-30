@@ -61,6 +61,16 @@ public interface IDatasourceDriver
         => new[] { await QueryAsync(ds, sql, maxRows, ct) };
 }
 
+/// <summary>
+/// SQL Server 版本能力探测：2008(10.x) 及更早只支持 TOP / ROW_NUMBER 分页，
+/// 2012(11.x)+ 才支持 OFFSET…FETCH。工作台按主版本号选择分页语法。
+/// </summary>
+public interface ISqlServerVersionAware
+{
+    /// <summary>返回服务器主版本号（10=SQL Server 2008，11=2012）；探测失败返回 null。</summary>
+    Task<int?> GetServerMajorVersionAsync(DataSourceConfig ds, CancellationToken ct = default);
+}
+
 public interface IDatasourceDriverRegistry
 {
     IDatasourceDriver? Get(string type);

@@ -100,12 +100,14 @@ public partial class DatasourceManageView : UserControl
             return;
         }
 
-        // 「打开工作台」对 MySQL / PostgreSQL / Redis 数据源显示
+        // 「打开工作台」对 MySQL / PostgreSQL / Redis / SQLite / SQL Server 数据源显示
         var ds = ViewModel?.SelectedDataSource;
         var supported = ds != null &&
             (ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase) ||
              ds.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
-             ds.Type.Equals("redis", StringComparison.OrdinalIgnoreCase));
+             ds.Type.Equals("redis", StringComparison.OrdinalIgnoreCase) ||
+             ds.Type.Equals("sqlite", StringComparison.OrdinalIgnoreCase) ||
+             ds.Type.Equals("sqlserver", StringComparison.OrdinalIgnoreCase));
         WorkbenchMenuItem.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
         var userManagementSupported = ds != null &&
             (ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase) ||

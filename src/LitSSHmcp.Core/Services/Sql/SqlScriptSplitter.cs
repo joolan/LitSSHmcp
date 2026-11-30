@@ -8,8 +8,9 @@ public readonly record struct SqlStatement(int Start, int Length)
 
 /// <summary>
 /// 把 SQL 脚本切分为独立语句（用于「执行当前语句 / 执行选区 / 执行全部」）。
-/// 正确处理：单引号字符串（含 '' 转义）、双引号/反引号标识符、行注释（-- 与 #）、块注释（/* */，支持嵌套）、
-/// PostgreSQL 美元引用（$tag$ ... $tag$）。分隔符为顶层分号。
+/// 正确处理：单引号字符串（含 '' 转义）、双引号/反引号/SQL Server 方括号标识符（[]，含 ]] 转义）、
+/// 行注释（-- 与 #）、块注释（/* */，支持嵌套）、PostgreSQL 美元引用（$tag$ ... $tag$）。
+/// 分隔符为顶层分号，以及 SQL Server 独占一行的 GO 批处理指令。
 /// </summary>
 public static class SqlScriptSplitter
 {
@@ -25,9 +26,18 @@ public static class SqlScriptSplitter
         while (i < n)
         {
             var c = sql[i];
-            if (c == '\'' || c == '"' || c == '`')
+            if (c == '\'' || c == '"' || c == '`' || c == '[')
             {
                 i = SkipQuoted(sql, i, c);
+                continue;
+            }
+            // SQL Server 批处理分隔符 GO：必须独占一行（前面仅空白/注释，后面仅空白或行注释）。
+            // GO 不是 SQL 语句，本身不进入结果片段；它是一个隐式的语句边界。
+            if ((c == 'G' || c == 'g') && IsGoBatchSeparator(sql, i))
+            {
+                AddSegment(sql, segStart, i, list);
+                i = SkipGoLine(sql, i);
+                segStart = i;
                 continue;
             }
             if (c == '-' && i + 1 < n && sql[i + 1] == '-')
@@ -132,12 +142,14 @@ public static class SqlScriptSplitter
     private static int SkipQuoted(string sql, int i, char quote)
     {
         var n = sql.Length;
+        var close = quote == '[' ? ']' : quote;   // SQL Server 标识符 [name]
         var j = i + 1;
         while (j < n)
         {
-            if (sql[j] == quote)
+            if (sql[j] == close)
             {
-                if (j + 1 < n && sql[j + 1] == quote)   // 双写转义
+                // 双写转义：'a''b' / "a""b" / `a``b` / [a]]b]
+                if (j + 1 < n && sql[j + 1] == close)
                 {
                     j += 2;
                     continue;
@@ -147,6 +159,47 @@ public static class SqlScriptSplitter
             j++;
         }
         return n;
+    }
+
+    /// <summary>
+    /// 判断位置 i 是否是 SQL Server 的 GO 批处理指令开头。要求：
+    /// ① 前面同行仅有空白（GO 必须独占一行）；② GO 后至行尾仅有空白或 -- 行注释；
+    /// ③ 大小写不敏感；④ 形如 GO 2（重复次数）不识别——保持简单，避免与标识符混淆。
+    /// </summary>
+    private static bool IsGoBatchSeparator(string sql, int i)
+    {
+        // ① 回看行首：只允许空白
+        var before = i - 1;
+        while (before >= 0 && sql[before] != '\n' && char.IsWhiteSpace(sql[before]))
+            before--;
+        if (before >= 0 && sql[before] != '\n')
+            return false;   // 同行 GO 之前有非空白字符
+
+        // ② GO 后至行尾：空白或 -- 注释
+        var n = sql.Length;
+        var j = i + 2;
+        if (j >= n)
+            return true;   // "GO" 位于文本末尾，同样构成批次边界
+        if (sql[j] != '\n' && sql[j] != '\r' && !char.IsWhiteSpace(sql[j]))
+            return false;
+        while (j < n && sql[j] != '\n')
+        {
+            if (sql[j] == '-' && j + 1 < n && sql[j + 1] == '-')
+                break;   // 行注释开始，后面随便什么都是注释
+            if (!char.IsWhiteSpace(sql[j]))
+                return false;
+            j++;
+        }
+        return true;
+    }
+
+    private static int SkipGoLine(string sql, int i)
+    {
+        var n = sql.Length;
+        var j = i + 2;
+        while (j < n && sql[j] != '\n')
+            j++;
+        return j < n ? j + 1 : n;   // 跨过整行（含换行符）
     }
 
     private static int SkipLineComment(string sql, int i)

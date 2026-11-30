@@ -43,7 +43,7 @@ public class DatasourceManageViewModel : INotifyPropertyChanged, IConfigReloadab
                 return;
             if (!SupportsDatasourceAi(ds))
             {
-                _dialogs.Warn("数据源 AI 第一批仅支持 MySQL / PostgreSQL。", "数据源 AI");
+                _dialogs.Warn("数据源 AI 支持 MySQL / PostgreSQL / SQLite / SQL Server；SQLite 远程 SSH 文件第一期只读。", "数据源 AI");
                 return;
             }
             OpenWorkbench(ds, openAi: true);
@@ -95,7 +95,7 @@ public class DatasourceManageViewModel : INotifyPropertyChanged, IConfigReloadab
 
     public string EmptyHint => IsSearching
         ? "尝试调整关键字，或清空搜索框后重试。"
-        : "添加 MySQL / PostgreSQL / Redis 数据源后即可打开数据库工作台。";
+        : "添加 MySQL / PostgreSQL / Redis / SQLite / SQL Server 数据源后即可打开数据库工作台。";
 
     public bool ShowEmptyAction => !IsSearching;
 
@@ -215,7 +215,7 @@ public class DatasourceManageViewModel : INotifyPropertyChanged, IConfigReloadab
     }
 
     private static bool SupportsDatasourceAi(DataSourceConfig? ds)
-        => ds?.Type.ToLowerInvariant() is "mysql" or "postgres";
+        => ds?.Type.ToLowerInvariant() is "mysql" or "postgres" or "sqlite" or "sqlserver";
 
     private void OpenWorkbench(DataSourceConfig? target, bool openAi = false)
     {

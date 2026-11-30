@@ -1,11 +1,11 @@
 ---
 name: litssh-mcp-ops-skill
-description: Use when operating or troubleshooting servers and applications through the LitSSH MCP server (LitSSHmcp) — SSH command execution, server snapshots, Docker containers, systemd services, Java/JVM diagnostics, log files, MySQL/PostgreSQL/Redis, topology and app health. Triggers on tools like ssh_execute_command, ssh_snapshot_get/ssh_snapshot_refresh, docker_query, service_query, java_diagnostics, log_query, app_health_snapshot, mysql_query, postgres_query, topology_query, and on requests such as 服务器排查, 整机态势/快照, 应用日志, 容器起不来, JVM/CPU 飙高, 数据库连不上, 变更影响面, 依赖链路. Also gives SSH-based workarounds for capabilities the MCP does not expose directly. Maintains an ops asset/app-topology ledger (OPS_ASSETS.md) in the workspace — creating and correcting it while operating so servers/apps/log paths/dependencies stay accurate. Uses structured ops memory (ops_memory_* — 自动召回 + list/save/update, 查后做、成后记) and reusable remote scripts (scripts/ + ops_script_register, 永不免审) to accumulate verified ops paths across sessions.
+description: Use when operating or troubleshooting servers and applications through the LitSSH MCP server (LitSSHmcp) — SSH command execution, server snapshots, Docker containers, systemd services, Java/JVM diagnostics, log files, MySQL/PostgreSQL/SQL Server/SQLite/Redis, topology and app health. Triggers on tools like ssh_execute_command, ssh_snapshot_get/ssh_snapshot_refresh, docker_query, service_query, java_diagnostics, log_query, app_health_snapshot, sql_query, sql_execute, mysql_query, postgres_query, redis_read, topology_query, and on requests such as 服务器排查, 整机态势/快照, 应用日志, 容器起不来, JVM/CPU 飙高, 数据库连不上, 变更影响面, 依赖链路. Also gives SSH-based workarounds for capabilities the MCP does not expose directly. Maintains an ops asset/app-topology ledger (OPS_ASSETS.md) in the workspace — creating and correcting it while operating so servers/apps/log paths/dependencies stay accurate. Uses structured ops memory (ops_memory_* — 自动召回 + list/save/update, 查后做、成后记) and reusable remote scripts (scripts/ + ops_script_register, 永不免审) to accumulate verified ops paths across sessions.
 ---
 
 # LitSSH MCP 服务器运维排障
 
-本 skill 指导 AI 智能体通过 **LitSSH MCP**（`LitSSHmcp.McpServer`，stdio）对多台服务器、Java 应用、Docker、systemd、日志、MySQL/PostgreSQL/Redis 做排查与运维。
+本 skill 指导 AI 智能体通过 **LitSSH MCP**（`LitSSHmcp.McpServer`，stdio）对多台服务器、Java 应用、Docker、systemd、日志、MySQL/PostgreSQL/SQL Server/SQLite/Redis 做排查与运维。
 
 - MCP 服务进程**自己发起 SSH** 到目标机执行命令；桌面 App 只用于编辑 `config.json`，不需要常驻。
 - 每个工具都是**单目标**：传一个 `serverId`/`datasourceId`（或 `appId`）。多台机器 = 多次调用。
@@ -50,8 +50,8 @@ description: Use when operating or troubleshooting servers and applications thro
 | 拓扑/图谱 | `topology_query`（action=overview/search/neighbors/path/impact/explain/dependencies/resolve_url）、`topology_discover`、`topology_history`（action=timeline/diff） |
 | 应用体检 | `app_health_snapshot` |
 | 长任务 | `job_start`（如 operation=topology_discover）、`job_status`、`job_result`、`job_events`、`job_cancel`、`job_list` |
-| 数据源 | `datasource_list`、`datasource_test_connection` |
-| MySQL/PG/Redis | `mysql_*` / `postgres_*` / `redis_*`（query/execute/explain/diagnostics；Redis 为 read/execute/diagnostics） |
+| 数据源 | `datasource_list`、`datasource_test_connection`、`sql_query`（只读/执行计划/诊断）、`sql_execute`（写，SQLite 不开放） |
+| SQL / Redis | 通用 `sql_query` / `sql_execute` 覆盖 MySQL / PostgreSQL / SQL Server / SQLite（SQLite 本机或远程 SSH 只读，远程元数据 30 秒缓存）；`mysql_*` / `postgres_*` 为兼容别名；Redis 用 `redis_*`（read/execute/diagnostics） |
 
 ### 服务器快照（整机态势，优先用）
 
@@ -76,7 +76,7 @@ description: Use when operating or troubleshooting servers and applications thro
    - 容器：`docker_query(action="ps")` → `docker_query(action="logs"/"inspect"/"stats")`。
    - systemd：`service_query(action="status")` → `service_query(action="logs")`。
    - 日志：`log_query`（action=find → tail/grep）。
-   - 数据库：`mysql_query(action="diagnostics")` / `postgres_query(action="diagnostics")` / `redis_diagnostics` → 下钻 `*_query`。
+   - 数据库：优先 `sql_query(action="diagnostics")`（MySQL / PostgreSQL / SQL Server / SQLite 通用），再下钻 `sql_query(action="query"/"explain")`；Redis 用 `redis_diagnostics` → `redis_read`。旧别名 `mysql_query` / `postgres_query` 仍可用。
 3. **给结论**：输出 时间线 / 根因假设 / 证据（工具+关键输出）/ 处置建议 / 是否需要变更审批。
 
 ## 4. 常见场景处方
@@ -89,7 +89,7 @@ description: Use when operating or troubleshooting servers and applications thro
 - **容器起不来/异常退出**：`docker_query(action="ps", all=true)` → `docker_query(action="logs", container=..., tail=300)` → `docker_query(action="inspect", container=...)`（看退出码/挂载/健康检查）→ `docker_query(action="stats")`；不知哪些容器先 `ssh_snapshot_get` 看 `docker.containers`。
 - **Java CPU 飙高/卡死**：`java_processes` 找 pid → `java_diagnostics(action="threads")`（找 `RUNNABLE`/死锁）→ `java_diagnostics(action="heap")`（GC/堆）→ `java_diagnostics(action="info")`。
 - **服务没起来**：`service_query(action="status")`（看退出码/最近日志）→ `service_query(action="logs")`；需要时 `service_restart`（审批）。
-- **数据库慢/连接暴涨**：先 `mysql_query(action="diagnostics")` / `postgres_query(action="diagnostics")`（整体），再 `mysql_query(action="query")` 查 `processlist`/慢日志，`mysql_query(action="explain")` 分析 SQL；缓存问题用 `redis_diagnostics` + `redis_read`。
+- **数据库慢/连接暴涨**：先 `sql_query(action="diagnostics")`（MySQL / PostgreSQL / SQL Server / SQLite 通用），再用 `sql_query(action="query")` 查活动会话/慢查询，`sql_query(action="explain")` 分析 SQL；MySQL 旧别名 `mysql_query`、PostgreSQL 旧别名 `postgres_query` 仍可用；缓存问题用 `redis_diagnostics` + `redis_read`。
 - **连不上数据库**：`datasource_test_connection`（区分直连/经隧道），再看绑定的 SSH 隧道服务器是否可用。
 - **日志排查**：不知道路径先 `log_query(action="find")`；已知路径 `log_query(action="tail"/"grep")`；容器用 `docker_query(action="logs")`；systemd 用 `service_query(action="logs")`。
 

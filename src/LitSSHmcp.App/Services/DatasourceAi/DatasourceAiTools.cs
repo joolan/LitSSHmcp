@@ -270,7 +270,7 @@ public sealed class DatasourceAiQueryTool : IAgentTool
     private string Description =>
         "在聊天中生成一条只读 SQL，并交给用户确认。" +
         "用户可以选择插入编辑器（不执行）或直接执行；每次调用都会弹窗确认。" +
-        "只允许单条 SELECT/WITH/SHOW/EXPLAIN/DESC 查询；执行结果会以摘要 + 前 20 行自动回传到当前会话。" +
+        "只允许单条只读查询（SELECT/WITH；部分库还支持 SHOW/EXPLAIN/DESC）；执行结果会以摘要 + 前 20 行自动回传到当前会话。" +
         "返回中的 rowCount 是本次取回行数，truncated=true 时真实总数未知，不能把 20 行当作总数。" +
         "不能执行写操作，不能访问其他数据源。";
 

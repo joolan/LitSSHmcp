@@ -12,5 +12,12 @@ public sealed record DatasourceAiScope(
 {
     public string Kind => Datasource.Type;
     public string DatasourceId => Datasource.Id;
-    public DataSourceConfig Effective => DbWorkbenchViewModel.Effective(Datasource, Database);
+
+    /// <summary>
+    /// AI 会话的生效配置：<see cref="ReadOnly"/> 恒为真，因此强制把只读意图传到连接层
+    /// （SQLite provider 据此选 <c>Mode=ReadOnly</c>，作为应用闸门之外的引擎级兜底）。
+    /// 工作台是否勾选写入模式不影响此路径。
+    /// </summary>
+    public DataSourceConfig Effective =>
+        DbWorkbenchViewModel.Effective(Datasource, Database, forceReadOnly: ReadOnly);
 }

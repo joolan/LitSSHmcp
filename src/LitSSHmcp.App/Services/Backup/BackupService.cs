@@ -94,7 +94,7 @@ public sealed class BackupService
                 AppVersion = AppVersion,
                 DataDir = _dataDir,
                 Encrypted = plan.EncryptBackup,
-                Warning = "配置中的 DPAPI 加密项只能在原 Windows 用户下解密；迁移到其他电脑后需要重新填写。",
+                Warning = "配置中的部分密码 / 密钥由 Windows DPAPI 按「当前电脑 + 当前 Windows 用户」加密，只能在原机原用户环境解密。迁移到其他电脑、改用其他 Windows 用户，或本机重装系统后都无法解密，恢复后需要重新填写。",
                 Items = new List<BackupManifestItem>()
             };
 

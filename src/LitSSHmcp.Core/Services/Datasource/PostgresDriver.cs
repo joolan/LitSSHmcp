@@ -10,7 +10,7 @@ namespace LitSSHmcp.Core.Services.Datasource;
 /// 复用 <see cref="IDatasourceDriver"/> 抽象，因此 mcp_self_check / datasource_test_connection /
 /// 界面"测试连接" / 拓扑发现都能直接支持 postgres 类型数据源。
 /// </summary>
-public class PostgresDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjectExplorer
+public class PostgresDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjectExplorer, ISchemaObjectDefinitionProvider
 {
     private readonly IPostgresConnectionProvider _connectionProvider;
 
@@ -168,6 +168,33 @@ public class PostgresDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjec
         while (await reader.ReadAsync(ct))
             list.Add(new DbObjectInfo { Schema = reader.GetString(0), Name = reader.GetString(1) });
         return list;
+    }
+
+    public async Task<string?> GetObjectDefinitionAsync(
+        DataSourceConfig ds, string database, DbObjectDefinitionKind kind,
+        string schema, string name, CancellationToken ct = default)
+    {
+        using var session = await _connectionProvider.OpenAsync(ds, ct);
+        await using var cmd = session.Connection.CreateCommand();
+        if (kind == DbObjectDefinitionKind.View)
+        {
+            cmd.CommandText =
+                "SELECT pg_get_viewdef(c.oid, true) FROM pg_class c " +
+                "JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE n.nspname = @schema AND c.relname = @name AND c.relkind IN ('v','m') LIMIT 1";
+        }
+        else
+        {
+            // 同名函数可能有多个重载，全部拼接展示。
+            cmd.CommandText =
+                "SELECT string_agg(pg_get_functiondef(p.oid), E'\\n\\n' ORDER BY p.oid) FROM pg_proc p " +
+                "JOIN pg_namespace n ON n.oid = p.pronamespace " +
+                "WHERE n.nspname = @schema AND p.proname = @name";
+        }
+        cmd.Parameters.AddWithValue("@schema", string.IsNullOrWhiteSpace(schema) ? "public" : schema);
+        cmd.Parameters.AddWithValue("@name", name);
+        var result = await cmd.ExecuteScalarAsync(ct);
+        return result is string text && !string.IsNullOrWhiteSpace(text) ? text : null;
     }
 
     public async Task<IReadOnlyList<DbIndexInfo>> ListIndexesAsync(DataSourceConfig ds, string database, string table, string? schema = null, CancellationToken ct = default)

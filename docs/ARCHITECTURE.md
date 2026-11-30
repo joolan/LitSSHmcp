@@ -30,15 +30,15 @@ LitSSH MCP 是一个运行在 Windows 本机的 MCP(Model Context Protocol) 服�
                                  ┌───────────────┼───────────────┐
                                  ▼               ▼               ▼
                          %APPDATA%\LitSSH   SQLite(audit.db)  远程资产
-                         config.json        审计/拓扑/快照       SSH服务器/MySQL/PostgreSQL/Redis
+                         config.json        审计/拓扑/快照       SSH服务器/MySQL/PostgreSQL/SQL Server/Redis（+ 本机 SQLite）
 ```
 
 ## 2. 解决方案结构
 
 | 项目 | 目标框架 | 职责 | 关键依赖 |
 |------|---------|------|---------|
-| `LitSSHmcp.Core` | net8.0 | 数据模型 + 全部业务服务（不含任何入口逻辑） | SSH.NET 2026.0.0、MySqlConnector 2.4.0、Npgsql 8.0.5、Microsoft.Data.Sqlite、System.Security.Cryptography.ProtectedData |
-| `LitSSHmcp.McpServer` | net8.0-windows | MCP 服务器入口（stdio 传输）、41 个常规工具 + 1 个宿主内部工具、授权确认弹窗（WinForms） | ModelContextProtocol 2.2.0、Microsoft.Extensions.Hosting、WinForms |
+| `LitSSHmcp.Core` | net8.0 | 数据模型 + 全部业务服务（不含任何入口逻辑） | SSH.NET 2026.0.0、MySqlConnector 2.6.1、Npgsql 8.0.5、Microsoft.Data.SqlClient 7.1.1、Microsoft.Data.Sqlite 10.0.11、System.Security.Cryptography.ProtectedData 9.0.18 |
+| `LitSSHmcp.McpServer` | net8.0-windows | MCP 服务器入口（stdio 传输）、43 个常规工具 + 1 个宿主内部工具、授权确认弹窗（WinForms） | ModelContextProtocol 2.2.0、Microsoft.Extensions.Hosting、WinForms |
 | `LitSSHmcp.App` | net8.0-windows | WPF 管理界面（服务器/数据源/应用/资产拓扑可视化编辑/Jenkins CI/安全设置/审计/工具说明/工具分组） | WPF、Core |
 | `LitSSHmcp.Cli` | net10.0 | 终端 SSH 工具（`litssh list/connect/run`） | Core |
 | `LitSSHmcp.Web` | net8.0 | 浏览器 Web 助手入口（Kestrel/静态 SPA/WebSocket 流式聊天：登录、每会话子进程宿主、审批桥、文件浏览） | ASP.NET Core、Core、Agent |
@@ -67,7 +67,7 @@ LitSSHmcp/
 │   └── config.example.json       # 配置文件示例
 ├── src/
 │   ├── LitSSHmcp.Core/           # 模型 + 业务服务（SSH/Datasource/Topology/Security/Storage）
-│   ├── LitSSHmcp.McpServer/      # MCP 服务器（Program.cs + Tools/ 20 个工具类）
+│   ├── LitSSHmcp.McpServer/      # MCP 服务器（Program.cs + Tools/ 22 个工具类）
 │   ├── LitSSHmcp.Agent/          # AI 运维助手（MCP 客户端 + 大模型对话循环 + 技能）
 │   ├── LitSSHmcp.App/            # WPF 管理界面（Views/ + ViewModels/）
 │   ├── LitSSHmcp.Cli/            # CLI
@@ -84,7 +84,7 @@ LitSSHmcp/
 
 - `Program.cs` 用 `Host.CreateApplicationBuilder` 组装依赖注入，然后：
   - `.WithStdioServerTransport()` —— JSON-RPC 走 stdin/stdout；
-  - `.WithTools<T>()` 注册 20 个工具类，共 42 个工具（41 个常规 + 1 个宿主内部，详见 [TOOLS.md](TOOLS.md)）；内部工具按宿主条件注册；每个工具带 `ReadOnly`/`Destructive`/`Idempotent`/`OpenWorld` 注解；
+  - `.WithTools<T>()` 注册 22 个工具类，共 44 个工具（43 个常规 + 1 个宿主内部，详见 [TOOLS.md](TOOLS.md)）；内部工具按宿主条件注册；每个工具带 `ReadOnly`/`Destructive`/`Idempotent`/`OpenWorld` 注解；
   - **工具分组**：启动时读取 `config.json` 的 `tools.enabledGroups`（`AppConfig.Tools` + `ToolGroups.ResolveEnabled`，留空=全部），按分组**条件注册** `WithTools<T>()`，可只暴露部分工具以降低 AI 上下文占用与误选；未知分组忽略并启动告警（见 [TOOLS.md](TOOLS.md)「工具分组」）；
   - **工具清单单一来源**：`mcp_usage_guide` 的工具清单由 `[McpServerTool]`/`[Description]` 反射生成（不手写）；`tests/LitSSHmcp.McpServer.Tests` 校验"已注册工具 ↔ `docs/TOOLS.md` ↔ 指南"一致；
   - **MCP 协议增强**：`initialize` 返回 **Server Instructions**（会话级行为约定，见 `Services/McpServerInstructions.cs`）；文件上传/下载通过注入的 `IProgress<ProgressNotificationValue>` 向前端推送 `notifications/progress`；
@@ -108,7 +108,9 @@ LitSSHmcp/
 | `IMySqlConnectionProvider` | `MySqlConnectionProvider` | 建立直连或隧道连接，返回 `IDatasourceSession` |
 | `IPostgresConnectionProvider` | `PostgresConnectionProvider` | 建立 PostgreSQL 直连或隧道连接，返回 `IPostgresSession` |
 | `IRedisConnectionProvider` | `RedisConnectionProvider` | Redis 直连/隧道会话（RESP2 + AUTH/SELECT），返回 `IRedisSession` |
-| `IDatasourceDriverRegistry` | `DatasourceDriverRegistry` | 按 `datasource.type` 分发驱动（当前登记 mysql、postgres、redis） |
+| `IDatasourceDriverRegistry` | `DatasourceDriverRegistry` | 按 `datasource.type` 分发驱动（当前登记 mysql、postgres、sqlserver、sqlite、redis） |
+| `ISqlServerConnectionProvider` | `SqlServerConnectionProvider` | SQL Server 直连 / SSH 隧道会话，SslMode→Encrypt/TrustServerCertificate，命名实例校验 |
+| `ISqliteConnectionProvider` | `SqliteConnectionProvider` | 本机 SQLite 文件会话，按只读意图选 `Mode=ReadOnly` / `ReadWrite` |
 | `ITopologyService` | `TopologyService` | 人工配置资产主图、运行环境关系推导、发现证据与配置建议查询 |
 | `IAssetIdentityStore` | SQLite 身份存储 | 资产强/弱身份（主机名、容器、域名等）持久化与冲突检测 |
 | `ITopologyLayoutStore` | `TopologyLayoutStore` | 手动布局（节点位置/尺寸、端点锚点）JSON 持久化（`%APPDATA%\LitSSH\topology-layout.json`，与语义配置 `config.Relations` 分离） |
@@ -127,17 +129,23 @@ LitSSHmcp/
 ### 4.2 数据源（`Services/Datasource`）
 
 - `IDatasourceDriver`：数据源驱动抽象（TestConnection/Query/Execute/Explain/Diagnostics），配套 `DatasourceTestResult` 等结果模型。
-- `IDatabaseExplorer`：**可选能力接口**，供"数据库工作台"做对象浏览（`ListDatabases` / `ListTables` / `ListColumns`）。`MySqlDriver` / `PostgresDriver` 实现。`IRedisKeyExplorer`：Redis 键浏览（`ScanKeys` / `GetKeyValue`），`RedisDriver` 实现。两者均不影响 `IDatasourceDriver`。
+- `IDatabaseExplorer`：**可选能力接口**，供"数据库工作台"做对象浏览（`ListDatabases` / `ListTables` / `ListColumns`）。`MySqlDriver` / `PostgresDriver` / `SqlServerDriver` / `SqliteDriver` 实现；`ISchemaObjectExplorer` 扩展视图/存储过程/索引/外键浏览，`ISchemaObjectDefinitionProvider` 读取视图/存储过程定义（DDL）。`IRedisKeyExplorer`：Redis 键浏览（`ScanKeys` / `GetKeyValue`），`RedisDriver` 实现。均不影响 `IDatasourceDriver`。
 - `DatasourceDriverRegistry`：以 `IEnumerable<IDatasourceDriver>` 注入，按驱动自报的 `Type` 建索引；新增数据源类型只需实现驱动并注册到 DI（`Program.cs` / App 工厂），无需改动注册表构造函数。
 - `MySqlDriver`：基于 MySqlConnector 的 MySQL 实现，只读校验/诊断采集在驱动内完成。
 - `PostgresDriver`：基于 Npgsql 的 PostgreSQL 实现；诊断走 `pg_stat_activity` / `pg_stat_database` / `pg_stat_replication`（连接、活动会话、等待锁、缓存命中、死锁）。
+- `SqlServerDriver`：基于 Microsoft.Data.SqlClient 的 SQL Server 实现（仅 SQL 账号认证）；对象浏览走 `sys.*` catalog，执行计划用 `SET SHOWPLAN_XML ON`（finally 复位），诊断走 DMV；按 `SERVERPROPERTY('ProductVersion')` 缓存主版本，2008 及更早的后续页用 `TOP` + 客户端跳过，2012+ 用 `OFFSET…FETCH`。
+- `SqliteDriver`：本机文件 + 远程 SSH 文件（第一期只读）双模式，`sqlite_master` + PRAGMA 元数据、`EXPLAIN QUERY PLAN`、轻量诊断；本机读路径强制 `Mode=ReadOnly`，仅工作台显式写入模式且数据源非只读时才 `ReadWrite`；远程分支转调 `IRemoteSqliteExecutor`，`ExecuteAsync` 直接拒绝写；远程表/视图/列/索引/外键/定义按数据源+路径缓存 30 秒，`IRemoteSqliteMetadataCache.InvalidateMetadata` 供「刷新对象」清空。
+- `RemoteSqliteExecutor`：通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，每次查询一条 SSH 命令；`RemoteSqlite3Path` 可选，留空使用 PATH，多版本环境可指向独立高版本（如 `/home/user/opt/sqlite-3.54.1/bin/sqlite3`）；额外拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；不下载整库。
 - `RedisDriver`：自研极简 RESP2 客户端（`RedisProtocol.cs`，无第三方 Redis SDK）的 Redis 实现；Test/Diagnostics 走 INFO/DBSIZE/CLIENT LIST/SLOWLOG/CONFIG，Query 只允许只读白名单命令，Execute 先过 `RedisCommandPolicy` 硬拒绝再交审批。
 - `MySqlConnectionProvider`：**统一连接入口**，按 `accessMode` 决定连接方式，返回会话对象：
   - `direct`：MCP 部署机可直达数据库 → 直接建连；
   - `sshTunnel`：数据库仅内网可达 → 经 `tunnelServerId` 指定的 SSH 服务器做**本地端口转发**（见下）。
 - `PostgresConnectionProvider`：PostgreSQL 版统一入口，复用同一套隧道/限流/密钥校验链路；连接默认库（未配置时用 `postgres`）。
+- `SqlServerConnectionProvider`：SQL Server 版统一入口，复用隧道/限流/密钥校验链路；仅 SQL 账号认证，经隧道时强制信任证书并禁用连接池。
+- `SqliteConnectionProvider`：本机文件入口，按只读意图选择 `Mode=ReadOnly` / `ReadWrite`，不经隧道。
+- SQLite 位置：`DataSourceConfig.SqliteLocation` 为 `LocalFile`（默认，`FilePath`）或 `RemoteSsh`（`RemoteServerId` + `RemotePath`）；远程 SQLite 的 MCP 授权目标同时包含 `ds:<id>` 与 `ssh:<serverId>`。
 - `RedisConnectionProvider`：Redis 版统一入口，复用同一条隧道/限流/密钥校验链路（`TunnelServerResolver` 从 MySQL 侧抽出共用），连接后按需 `AUTH`（密码/ACL 用户名只发给 Redis，不落跳板机）与 `SELECT` 默认 DB。
-- `SshTunnel`：SSH.NET `ForwardedPortLocal` 封装，`IDisposable`；隧道建立后连接指向 `127.0.0.1:随机端口`，**MySQL 密码只发给 MySQL，不落在跳板机**。若 `tunnelServerId` 为空，则按拓扑关系 `ssh:xx --canAccess--> ds:xx` 自动推导跳板。
+- `SshTunnel`：SSH.NET `ForwardedPortLocal` 封装，`IDisposable`；隧道建立后连接指向 `127.0.0.1:随机端口`，**数据库密码只发给对应数据库，不落在跳板机**。若 `tunnelServerId` 为空，则按拓扑关系 `ssh:xx --canAccess--> ds:xx` 自动推导跳板。
 - 凭据边界：`DataSourceConfig`/`SshServerConfig` 的密码由 `ConfigService` 在持久化时用 DPAPI 加密（`enc:` 前缀），仅 Windows 当前用户可解密；MCP 工具入参只接受 `datasourceId`，出参结构中**从不包含 password 字段**（host/port/username 暴露给 AI，用于与应用日志中的连接串比对）。
 
 ### 4.3 SQL 安全与审计（`Services/Security` + `Services/Storage`）
@@ -234,7 +242,7 @@ LitSSHmcp/
 - MVVM：`Views/`（窗口）+ `ViewModels/`（`INotifyPropertyChanged` + `RelayCommand`）。
 - **ViewModel 的 UI 边界**：交互统一走 `Services/IUserDialogService`（默认 `UserDialogService` 包 `MessageBox`），ViewModel 不再直接弹窗；构造函数可选注入，未注入时用默认实现，便于测试替换。已迁移：主界面、服务器/数据源/应用/远程桌面管理、端口转发、同步、触发、拓扑关系、批量执行、数据库工作台、配置导入导出、远程复制、远程文件浏览器；ViewModel 已无直接 `MessageBox`，剩余仅视图层。结构门禁冻结 `MessageBox.Show` 基线（79→75），只降不升。
 - **AI 助手 ViewModel 拆分**：`AgentViewModel` 只保留会话/对话编排；侧栏分组与折叠偏好归 `AgentSessionSidebar`（`Groups`/`SidebarItems` 仍由 VM 转发给 XAML）、附件收集解析归 `AgentAttachmentManager`、拖拽排序纯计算归 `AgentSessionOrder`、技能目录/激活 chip 与按会话持久化归 `AgentSkillState`（均可单测）。拓扑图元（`GraphItemVm`/`GraphEdgeVm`/`GraphHandleVm` 等）独立到 `TopologyGraphItems.cs`；影响面/端口/缩放手柄/缩放几何等纯计算归 `TopologyGeometry.cs`，手动布局撤销/重做与持久化归 `TopologyLayoutHistory`。
-- **数据库工作台拆分**：Redis 键浏览（SCAN 分页/类型与 TTL 补全/本地过滤/键值读取）归 `RedisKeyBrowser`，宿主状态经委托注入；结果集转 `DataView` 归 `WorkbenchResultView`；对象树/表视图存储过程加载与过滤归 `WorkbenchObjectBrowser`；CSV/JSON/XLSX 导出归 `WorkbenchExporter`。`DbWorkbenchViewModel` 保留 SQL/列索引/分页等编排，行数由约 2550 降至约 1903。
+- **数据库工作台拆分**：Redis 键浏览（SCAN 分页/类型与 TTL 补全/本地过滤/键值读取）归 `RedisKeyBrowser`，宿主状态经委托注入；结果集转 `DataView` 归 `WorkbenchResultView`；对象树/表视图存储过程加载与过滤归 `WorkbenchObjectBrowser`，视图/存储过程定义与 SQL Server 版本分页拆到 `DbWorkbenchViewModel.ObjectDefinition.cs` / `DbWorkbenchViewModel.SqlServer.cs`；CSV/JSON/XLSX 导出归 `WorkbenchExporter`。`DbWorkbenchViewModel` 保留 SQL/列索引/分页等编排，行数控制在 1920 预算内。
 - **App 最小组合根**：`Services/IAppServices` + `AppServices` 集中持有 Config/Dialogs/Windows/PortForward 等共享服务并提供 SSH/审计/快照/拓扑/Agent 上下文工厂；`MainViewModel`、Topology/DbWorkbench/Datasource 管理页、设置/同步/触发/远程复制等窗口使用组合根或其工厂，配置实例在宿主内复用；配置冲突后可统一重新加载实现 `IConfigReloadable` 的已打开窗口。
 - **窗口创建边界**：`Services/IWindowService` + `WpfWindowService` 作为唯一窗口构造出口（会话/监控/转发/SFTP/互传/设置/AI 助手/快照/编辑对话框/数据库工作台/远程桌面等）；`MainViewModel`、`DatasourceManageViewModel`、`ApplicationManageViewModel`、`RemoteDesktopManageViewModel`、`TopologyViewModel` 不再直接 `new *Window()`，只负责显示、激活与关闭。结构门禁新增“ViewModel 禁止直接创建窗口”。
 - **启动门卫（应用锁）**：`App.xaml` **不再使用 `StartupUri`**——`App.OnStartup` 经 `ShowMainWindowThroughLockAsync` 创建主窗口：未配置 `appLock` 先弹 `Views/AppLockWindow`（SetPassword 模式，可「暂不启用」跳过、下次启动仍提示）；已配置则**必须解锁（密码 / `Services/WindowsHelloService`（`UserConsentVerifier`，Hello 不可用自动隐藏））后才 `new MainWindow()`**——未解锁不实例化任何会话/凭据 UI，直接关闭锁窗口=退出。`Services/AppLockMonitor` 订阅 `SystemEvents.SessionSwitch`：Windows 锁屏（Win+L）回来时**模态重锁**（relock 模式，拦截关闭、只能解锁或显式退出）。设置/修改/验证密码走 `Views/AppLockPasswordDialog`（设置 → 安全设置 → 应用锁；修改/关闭前先验证旧密码，失败递进延迟 1s~5s）；解锁/设置结果写审计（`app_lock_set`/`app_lock_unlock`，Gate 类，`Tool=app_lock`）。**托盘常驻**：`MainWindow.Loaded` 后在首帧的 `DispatcherPriority.Background` 调用 `EnsureTray()` 创建 WinForms `NotifyIcon`（避免首次加载 WinForms 阻塞首帧；进程级单例 + 锁，避免重复窗口或重复初始化叠加图标），无需先关闭主窗口；**托盘恢复也过门卫**：`MainWindow.RestoreFromTray`（双击托盘 / 菜单「显示主界面」）在已配置 `appLock` 时先弹模态解锁窗口（relock 模式），解锁后才 `Show()` 主窗口（主界面本就可见时只激活、不解锁）；**最小化到托盘时快照式隐藏所有可见的独立顶层窗口**（`_trayHiddenWindows`，恢复时按快照逐个 `Show`、已关闭的跳过；托盘期间新弹出的窗口如审批弹窗不进快照、照常显示）。**配置读取 fail-closed**：启动门卫与托盘恢复使用 `IStrictConfigService.LoadStrictAsync`，配置文件存在但损坏/无法解析/迁移失败时抛 `ConfigLoadException` 并退出或保持隐藏，绝不以默认配置继续进入；首次启动缺少配置文件时仍正常创建默认配置。
@@ -339,7 +347,7 @@ topology_query(action=overview) (全局拓扑) → topology_query(action=depende
 | SQL | 只读工具只放行真正只读的语句（数据修改型 CTE、`EXPLAIN ANALYZE <DML>` 会被判为写操作）；写工具拦截危险语句、敏感语句用户确认 | `SqlFilterService` |
 | Redis | 只读白名单放行；危险/阻塞命令硬拒绝；其余写命令一律用户确认（第一期） | `RedisCommandPolicy` + `RedisTools` |
 | 凭据 | DPAPI 加密落盘（`enc:`）；工具入参只用 `datasourceId`；出参永不含密码 | `ConfigService` + `DpapiSecretProtector` |
-| 隧道 | MySQL/PostgreSQL/Redis 密码只发给对应数据库，不经过跳板机配置 | `SshTunnel` |
+| 隧道 | MySQL/PostgreSQL/SQL Server/Redis 密码只发给对应数据库，不经过跳板机配置；SQLite 为本机文件，不走隧道 | `SshTunnel` |
 | 局域网代理 | 默认仅监听 `127.0.0.1`、匿名关闭、PBKDF2 账号、客户端 CIDR、域名白/黑名单、目标端口默认 `80/443`、默认禁止私有/回环/保留地址、临时默认 2 小时、关闭 App 即停止；认证失败按客户端 IP 限速/封禁并写审计；上游代理密码 DPAPI 加密 | `ProxyServerHost` + `ProxyPolicy` + `ProxyAuthFailureTracker` + `ProxyHostService` |
 | 主机密钥 | TOFU 校验 SSH 指纹，变化即拒绝（`security.sshHostKey.mode`）；桌面主界面/终端/远程文件夹选择/同步与数据源、端口转发、拓扑发现统一经 `SshClientFactory`，无绕过路径；「测试连接」返回 `auth`/`host_key`/`timeout`/`network` 根因 | `SshClientFactory` + `FileSshKnownHostsStore` + `AppServiceFactory` |
 | 限流 | 按目标限制并发/每分钟调用（`security.limits`） | `TargetLimiter` |
@@ -350,7 +358,7 @@ topology_query(action=overview) (全局拓扑) → topology_query(action=depende
 | 配置热更新 | **安全类配置**（`security.enabled`、commandFilter/sqlFilter/fileTransfer/scriptRules、审批设置、授权矩阵等 `security.*`）按文件 mtime **即时生效**（无需重启，对运行中会话同样生效）；**其余配置**（服务器/数据源/模型/技能等）**会话启动时快照**——改动对运行中会话不生效、**下个会话生效**；技能可在会话内热切换（仅重算技能段提示前缀），连接器子集仍保持启动后锁定；Web 不提供配置写路径（D2），一切修改仅限桌面 | `SecurityOptionsProvider` + 会话装配快照 |
 | 配置并发写入 | 进程内串行 + 跨进程 `config.json.lock`；以加载快照为基线三路合并磁盘最新配置，同字段/数组冲突抛 `ConfigConflictException`，禁止静默覆盖；App 订阅 `ConfigConflictNotifier` 统一弹窗列出冲突字段并提示重新加载；临时文件原子替换 | `ConfigService` + `ConfigMerge` + `App.OnConfigConflict` |
 | 日志 | MCP 日志走 stderr（不污染 stdout 协议流）+ 本机文件 | `Program.cs` + `FileLoggerProvider` |
-| 工具风险提示 | 42 个注册工具标注 `ReadOnly`/`Destructive`/`Idempotent`/`OpenWorld`（常规 41 + 内部审批工具 1 条件注册） | `[McpServerTool(...)]` |
+| 工具风险提示 | 44 个注册工具标注 `ReadOnly`/`Destructive`/`Idempotent`/`OpenWorld`（常规 43 + 内部审批工具 1 条件注册） | `[McpServerTool(...)]` |
 | Web 助手 | 独立账号库 `web.db`（PBKDF2-SHA256 210k、密码最短 8 位、连续失败指数锁定）；令牌 Cookie `HttpOnly+SameSite=Strict` + CSRF 双提交（`/api/login` 例外）；登录/API/WS 握手按 IP 固定窗口限速（30/600/120 每分钟），登录另按账号 10 次/分钟；认证响应 `Cache-Control: no-store`；配置 HTTPS 时启用 HSTS 与 HTTP→HTTPS 重定向；`web.trustedProxies` 非空时只信任列表内代理的 `X-Forwarded-For/Proto`；WS 还要求 Origin 的 scheme/host/port 与请求完全一致，并按用户 8、每 IP 64 限制并发连接，会话帧队列有界背压且单帧发送 10s 超时；审批推送 128 帧有界（慢客户端丢弃最旧帧）且单帧发送 10s 超时；全站安全响应头 + HTML CSP；会话 owner 逐操作校验（越权统一 404）、每用户并发会话上限与 LLM 成本预算；**授权矩阵强制**（`security.authorization`：登录用户 → 目标白名单 + read/write/exec，未命中默认拒绝；工具目标由 `ToolSecurityCatalog` 统一声明，覆盖日志/Docker/Java/拓扑/应用体检；仅 Web 宿主注入 `LITSSH_AUTHZ_MODE=enforce` 生效，桌面会话仅归因不限权；可视化编辑在桌面「设置 → 安全设置 → Web 授权矩阵」；**历史/会话按用户隔离**：审计历史与会话列表在 Web UI 按用户隔离，`Sessions.OwnerUserId` 由宿主注入的角色/归属落库；MCP 不再暴露历史/会话查询工具；**清单/拓扑收口**：`ssh_list_servers` / `datasource_list` 按目标白名单裁剪并隐藏未授权隧道路由/关联服务器，无目标的全局拓扑查询非管理员 fail-closed）；账号管理 CLI `--create-user/--list-users`（密码仅走 `LITSSH_NEW_PASSWORD` 环境变量）；会话目录固定根 `web.jobsRoot`（空=默认 `%APPDATA%\LitSSH\jobs`，绝对路径，重启生效；旧版 `jobs/jobs` 布局启动自动迁移；桌面安全设置可视化编辑）；**图片附件**（会话 `attachments/`，仅 PNG/JPEG/GIF/WebP，按文件头识别并解析宽高；≤10MB/张、每条 ≤5 张、宽高 ≤8192 且总像素 ≤4000 万，发送前复检，多模态发给模型）；**文件下载**（单文件 ≤100MiB，超限 413；单段 `Range`/206/416；每用户 4 并发，超限 429；5 分钟响应超时；流式发送不整文件入内存）；**会话级模型切换**（`PUT /api/sessions/{id}/provider`，落库 `ProviderId`，下一轮重建运行时）；**消息分页**（`limit/beforeId`，首屏最近 120 条 + 懒加载）；**冷启动上下文与桌面共用** `SessionContextBuilder`/`ToolTraceFormatter`（冷启动窗口、工具轨迹、智能体/技能/计划模式/资产图谱、视觉图片；Web 不含本机终端工具）；审批卡固定悬浮 + REST 对账（5s/决策后/重连）与聊天 WS 重连重放/回合后台执行（断线自愈、stop 即时）；**告警接入**（`POST /api/alerts/alertmanager`，环境变量 `LITSSH_ALERT_WEBHOOK_TOKEN` 固定时间校验；按 hostname/instance/serverId 映射 SSH 资产，firing 创建团队事件、resolved 取代 open 事件，重复 firing 幂等）；**响应式 UI**（≤820px 抽屉侧栏/底部输入栏/底部审批弹层） | `WebAuthMiddleware`/`WebCsrfMiddleware`/`WebRateLimitMiddleware`/`WebSecurityHeadersMiddleware`/`WebForwardedHeaders`/`WebBudgetGuard`/`WebSessionManager`/`WebSocketConnectionLimiter`/`WebDownloadPolicy`/`WebDownloadLimiter`/`WebBootstrap` + `McpAuthorizationFilter` |
 | 桌面归因 | **桌面可选登录**（评估报告 D1 收尾）：复用 `web.db` 校验（失败计数/锁定与 Web 共享），登录态 DPAPI 落盘跨重启保持；登录后新会话 owner 与审计 `UserId` = 登录用户名，未登录 = `local`——**仅归因不限权**（桌面不注入 `LITSSH_AUTHZ_MODE`）；桌面仅在 AI 页面可见且无本地会话运行/编辑时对账 `agent.db`（Web 等独立进程写入）自动刷新会话列表/选中会话：有变化时 5s、空闲 20s，重新可见立即补一次（仅已落库整轮结果，非实时流式） | `DesktopLoginService` + `SessionAutoRefresh` + `AuditContext.CurrentUserId` |
 
@@ -395,7 +403,7 @@ dotnet publish src/LitSSHmcp.Cli -c Release -r win-x64 --self-contained -o publi
 2. **stdout 是协议流**：`initialize` → `notifications/initialized` → `tools/list` / `tools/call` 按 JSON-RPC 换行分帧；日志只应出现在 stderr；
 3. **中文请求体要以 UTF-8 字节写入 stdin**：PowerShell 字符串直接写管道可能按本地代码页编码，导致服务端解析失败。建议向 `$p.StandardInput.BaseStream.Write(UTF8 bytes)`。
 
-验收基线：`initialize` 成功、外部客户端 `tools/list` 返回 41 个常规工具（宿主注入 `LITSSH_INTERNAL_TOOLS=1` 时 42 个）、`mcp_usage_guide`/`datasource_list` 响应正常、`mysql_query`/`redis_read` 等错误路径返回结构化 `error`。上述 stdio 冒烟现已固化为 `tests/LitSSHmcp.McpServer.Tests` 的集成测试（真实启动服务器进程，用 `LITSSH_DATA_DIR` 指向临时目录隔离）。
+验收基线：`initialize` 成功、外部客户端 `tools/list` 返回 43 个常规工具（宿主注入 `LITSSH_INTERNAL_TOOLS=1` 时 44 个）、`mcp_usage_guide`/`datasource_list` 响应正常、`sql_query`/`mysql_query`/`redis_read` 等错误路径返回结构化 `error`。上述 stdio 冒烟现已固化为 `tests/LitSSHmcp.McpServer.Tests` 的集成测试（真实启动服务器进程，用 `LITSSH_DATA_DIR` 指向临时目录隔离）。
 
 ### Windows 编码注意
 

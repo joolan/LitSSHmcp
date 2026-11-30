@@ -64,13 +64,16 @@ internal sealed class WorkbenchObjectBrowser
     }
 
     /// <summary>加载当前库的表/视图/存储过程并重建对象树。</summary>
-    public async Task LoadSchemaAsync()
+    public async Task LoadSchemaAsync(bool forceRefresh = false)
     {
         var ds = _host.SelectedDatasource;
         var database = _host.SelectedDatabase;
         if (ds is null || string.IsNullOrWhiteSpace(database)) return;
         var explorer = _host.Registry.Get(ds.Type) as IDatabaseExplorer;
         if (explorer is null) return;
+
+        if (forceRefresh && _host.Registry.Get(ds.Type) is IRemoteSqliteMetadataCache cache)
+            cache.InvalidateMetadata(ds);
 
         _host.Busy = true;
         try
@@ -114,9 +117,13 @@ internal sealed class WorkbenchObjectBrowser
             }
 
             RebuildObjectTree();
-            _host.StatusMessage = warnings.Count == 0
+            var status = warnings.Count == 0
                 ? $"表 {Tables.Count} · 视图 {Views.Count} · 存储过程 {Procedures.Count}"
                 : $"部分对象读取失败（{string.Join("；", warnings)}）";
+            if (warnings.Count == 0 && Tables.Count == 0 && Views.Count == 0 &&
+                ds.SqliteLocation == SqliteLocation.RemoteSsh)
+                status += "（远程 SQLite 未发现表；请确认 remotePath 指向有表的库，并检查权限/WAL）";
+            _host.StatusMessage = status;
         }
         catch (Exception ex)
         {
@@ -238,6 +245,7 @@ internal sealed class WorkbenchObjectBrowser
             viewFolder.Children.Add(new DbTreeNode
             {
                 Name = v.Display,
+                Tooltip = "双击预览前 100 行；右键查看定义（DDL）",
                 Key = "obj:" + v.Display,
                 Kind = DbTreeNodeKind.View,
                 HasChildren = true,
@@ -249,9 +257,10 @@ internal sealed class WorkbenchObjectBrowser
             procFolder.Children.Add(new DbTreeNode
             {
                 Name = p.Display,
+                Tooltip = "双击查看定义（DDL）",
                 Key = "obj:" + p.Display,
                 Kind = DbTreeNodeKind.Procedure,
-                HasChildren = true,
+                HasChildren = false,
                 Tag = new DbObjectInfo { Schema = p.Schema, Name = p.Name }
             });
 

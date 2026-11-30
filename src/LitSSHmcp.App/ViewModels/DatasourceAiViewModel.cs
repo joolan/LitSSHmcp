@@ -15,6 +15,7 @@ using LitSSHmcp.App.Services.DatasourceAi;
 using LitSSHmcp.Core.Models;
 using LitSSHmcp.Core.Services.Datasource;
 using LitSSHmcp.Core.Services.Security;
+using LitSSHmcp.Core.Services.Sql;
 using LitSSHmcp.Core.Services.Storage;
 using Microsoft.Extensions.AI;
 
@@ -143,11 +144,16 @@ public sealed class DatasourceAiViewModel : INotifyPropertyChanged, IAsyncDispos
     public ICommand ManageSessionsCommand { get; }
 
     public string ScopeText => $"{_datasource.Name} · {_database}";
-    public string TypeText => _datasource.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase)
-        ? "PostgreSQL"
-        : _datasource.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase)
-            ? "MySQL"
-            : _datasource.Type;
+    public string TypeText => _datasource.Type.ToLowerInvariant() switch
+    {
+        "postgres" or "postgresql" => "PostgreSQL",
+        "mysql" => "MySQL",
+        "sqlite" => _datasource.SqliteLocation == SqliteLocation.RemoteSsh
+            ? "SQLite（远程 SSH 文件，只读）"
+            : "SQLite（本机文件，只读）",
+        "sqlserver" or "sql server" => "SQL Server",
+        _ => _datasource.Type
+    };
     public string ReadOnlyText => "只读 · 单数据源";
 
     public bool IsEmpty => Turns.Count == 0;
@@ -901,6 +907,24 @@ public sealed class DatasourceAiViewModel : INotifyPropertyChanged, IAsyncDispos
         sb.AppendLine("你是 LitSSH 数据库工作台中的数据源 AI 助手，硬绑定到单个数据源。");
         sb.AppendLine($"数据源：{_datasource.Name}（{TypeText}，datasourceId={_datasource.Id}）");
         sb.AppendLine($"当前库：{_database}");
+        if (_datasource.Type.Equals("sqlite", StringComparison.OrdinalIgnoreCase))
+        {
+            sb.AppendLine("【SQLite 方言】单文件数据库：用 LIMIT n OFFSET m 分页、双引号 \"name\" 引用标识符、? 占位符；");
+            sb.AppendLine("不要用 SHOW / DESC / information_schema（改用 sqlite_master 与 PRAGMA table_info）；执行计划用 EXPLAIN QUERY PLAN。");
+            sb.AppendLine("SQLite 会话强制只读，不能生成任何写语句或 load_extension / ATTACH。");
+            if (_datasource.SqliteLocation == SqliteLocation.RemoteSsh)
+            {
+                sb.AppendLine("【远程 SQLite】文件位于远程 SSH 服务器，通过只读 sqlite3 访问；");
+                sb.AppendLine("只能提交单条只读 SQL；禁止 sqlite3 点命令（.shell/.system/.read/.output 等）、ATTACH/DETACH、readfile/writefile、load_extension 和 VACUUM。");
+            }
+        }
+        if (SqlDialect.IsSqlServer(_datasource.Type))
+        {
+            sb.AppendLine("【SQL Server 方言】T-SQL：分页优先用 SELECT TOP n；仅当明确是 2012+ 时用 ORDER BY ... OFFSET m ROWS FETCH NEXT n ROWS ONLY（SQL Server 2008 及更早不支持 OFFSET/FETCH，需用 TOP 或 ROW_NUMBER）；");
+            sb.AppendLine("用方括号 [schema].[name] 引用标识符（schema 省略时默认 dbo）、@pN 占位符；不要用 LIMIT / SHOW / DESC / information_schema（改用 sys.tables / sys.columns / sys.indexes）；");
+            sb.AppendLine("执行计划由 datasource_explain 以 SET SHOWPLAN_XML 生成，不要自己写 EXPLAIN 关键字；字符串字面量用 N'...'，二进制用 0x...；");
+            sb.AppendLine("禁止 EXEC/EXECUTE 动态过程、OPENROWSET/OPENDATASOURCE/OPENQUERY、BULK INSERT、链接服务器、WAITFOR DELAY、sp_executesql/sp_OACreate；会话强制只读，不能生成任何写语句。");
+        }
         sb.AppendLine("你只能使用 datasource_schema、datasource_query、datasource_explain 三个只读工具" +
                       (_spill is null ? "" : "，以及本地 spill 工具") +
                       "；不能访问其他数据源，不能执行写入、DDL 或管理命令。");

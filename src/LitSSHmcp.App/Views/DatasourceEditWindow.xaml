@@ -8,6 +8,7 @@
         ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <controls:BooleanNotToVisibilityConverter x:Key="BoolNotToVis"/>
     </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
@@ -28,43 +29,94 @@
                         <ui:TextBox FontWeight="Normal" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="类型" HelpText="MySQL: 只读/写 SQL、执行计划、诊断；Redis: 只读/写命令、诊断；PostgreSQL: 只读/写 SQL">
+                    <controls:FormRow Label="类型" HelpText="MySQL/PostgreSQL/SQL Server: 只读/写 SQL、执行计划、诊断；Redis: 只读/写命令；SQLite: 本机文件或远程 SSH 文件（远程第一期只读）">
                         <ComboBox SelectedIndex="{Binding TypeIndex}">
                             <ComboBoxItem Content="MySQL"/>
                             <ComboBoxItem Content="Redis"/>
                             <ComboBoxItem Content="PostgreSQL"/>
+                            <ComboBoxItem Content="SQLite"/>
+                            <ComboBoxItem Content="SQL Server"/>
                         </ComboBox>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="主机地址" IsRequired="True" HelpText="数据库 IP 或主机名，可与应用日志中的地址对应">
+                    <!-- SQLite：本机文件或远程 SSH 文件；无主机/端口/账号/隧道/TLS -->
+                    <controls:FormRow Label="SQLite 位置" Visibility="{Binding IsSqlite, Converter={StaticResource BoolToVis}}"
+                                      HelpText="远程 SQLite 通过 SSH 在目标机执行 sqlite3；第一期只读，需服务器已安装 sqlite3 3.33+">
+                        <ComboBox SelectedIndex="{Binding SqliteLocationIndex}" Width="280" HorizontalAlignment="Left">
+                            <ComboBoxItem Content="本机文件"/>
+                            <ComboBoxItem Content="远程 SSH 文件（只读）"/>
+                        </ComboBox>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="数据文件" IsRequired="True" Visibility="{Binding IsSqliteLocal, Converter={StaticResource BoolToVis}}"
+                                      HelpText="运行本软件的本机 SQLite 文件（.db/.sqlite/.sqlite3）">
+                        <controls:PathPicker Value="{Binding FilePath, Mode=TwoWay}"
+                                             Title="选择 SQLite 数据库文件"
+                                             Filter="SQLite 数据库|*.db;*.sqlite;*.sqlite3|所有文件|*.*"
+                                             Placeholder="选择本机 .db / .sqlite / .sqlite3 文件"/>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="远程 SSH 服务器" IsRequired="True" Visibility="{Binding IsSqliteRemote, Converter={StaticResource BoolToVis}}"
+                                      HelpText="远程 SQLite 所在服务器；复用该 SSH 配置的连接/主机密钥/审计">
+                        <ComboBox SelectedIndex="{Binding RemoteServerIndex}"
+                                  ItemsSource="{Binding RemoteServerOptions}"
+                                  Width="320" HorizontalAlignment="Left"/>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="远程文件路径" IsRequired="True" Visibility="{Binding IsSqliteRemote, Converter={StaticResource BoolToVis}}"
+                                      HelpText="远程服务器上的绝对路径（.db/.sqlite/.sqlite3）；远程 SQLite 第一期只读">
+                        <ui:TextBox FontWeight="Normal" Text="{Binding RemotePath, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="例如 /var/lib/app/app.db"/>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="sqlite3 路径" Visibility="{Binding IsSqliteRemote, Converter={StaticResource BoolToVis}}"
+                                      HelpText="可选：远程 sqlite3 可执行文件绝对路径；留空使用 PATH 中的 sqlite3。多版本环境可指定高版本，例如 /home/user/opt/sqlite-3.54.1/bin/sqlite3">
+                        <ui:TextBox FontWeight="Normal" Text="{Binding Sqlite3Path, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="留空 = PATH 中的 sqlite3"/>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="主机地址" IsRequired="True" HelpText="数据库 IP 或主机名，可与应用日志中的地址对应"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ui:TextBox FontWeight="Normal" Text="{Binding Host, UpdateSourceTrigger=PropertyChanged}"/>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="端口" HelpText="MySQL 3306 / Redis 6379 / PostgreSQL 5432；切换类型时自动带出">
+                    <controls:FormRow Label="端口" HelpText="MySQL 3306 / Redis 6379 / PostgreSQL 5432 / SQL Server 1433；切换类型时自动带出"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ui:TextBox FontWeight="Normal" Width="100" HorizontalAlignment="Left"
                                     Text="{Binding PortText, UpdateSourceTrigger=PropertyChanged}"/>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="用户名" HelpText="MySQL/PostgreSQL 账号；Redis 6+ ACL 用户名，无 ACL 可留空">
+                    <!-- SQL Server：命名实例（留空=默认实例，走端口；填实例名走 host\instance） -->
+                    <controls:FormRow Label="实例名" HelpText="仅 SQL Server：命名实例名，留空表示默认实例（本期仅 SQL 账号认证）"
+                                      Visibility="{Binding IsSqlServer, Converter={StaticResource BoolToVis}}">
+                        <ui:TextBox FontWeight="Normal" Text="{Binding InstanceName, UpdateSourceTrigger=PropertyChanged}"
+                                    PlaceholderText="留空 = 默认实例"/>
+                    </controls:FormRow>
+
+                    <controls:FormRow Label="用户名" HelpText="MySQL/PostgreSQL/SQL Server 账号；Redis 6+ ACL 用户名，无 ACL 可留空"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ui:TextBox FontWeight="Normal" Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"/>
                     </controls:FormRow>
 
-                    <controls:FormRow x:Name="PasswordRow" Label="密码" HelpText="仅保存在本机（DPAPI 加密），不会通过 MCP 暴露给 AI">
+                    <controls:FormRow x:Name="PasswordRow" Label="密码" HelpText="仅保存在本机（DPAPI 加密），不会通过 MCP 暴露给 AI"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <PasswordBox FontWeight="Normal"/>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="默认库" HelpText="MySQL/PostgreSQL 默认数据库名；Redis 填 DB 索引 0..15，留空=DB0">
+                    <controls:FormRow Label="默认库" HelpText="MySQL/PostgreSQL/SQL Server 默认数据库名；Redis 填 DB 索引 0..15，留空=DB0"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ui:TextBox FontWeight="Normal" Text="{Binding DefaultDatabase, UpdateSourceTrigger=PropertyChanged}"/>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="访问模式">
+                    <controls:FormRow Label="访问模式" Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ComboBox SelectedIndex="{Binding AccessModeIndex}">
                             <ComboBoxItem Content="直连"/>
                             <ComboBoxItem Content="经 SSH 隧道"/>
                         </ComboBox>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="跳板服务器" HelpText="仅隧道模式需要；选“自动”时按 ssh → 数据源关系推导">
+                    <controls:FormRow Label="跳板服务器" HelpText="仅隧道模式需要；选“自动”时按 ssh → 数据源关系推导"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}">
                         <ComboBox SelectedIndex="{Binding TunnelServerIndex}"
                                   ItemsSource="{Binding TunnelServerOptions}"
                                   IsEnabled="{Binding IsTunnelMode}"/>
@@ -126,7 +178,8 @@
 
                     <controls:FormRow Label="只读">
                         <CheckBox Content="只读数据源（拒绝写操作）" IsChecked="{Binding ReadOnlyMode}"
-                                  ToolTip="勾选后该数据源上的 mysql_execute / redis_execute 一律拒绝"/>
+                                  IsEnabled="{Binding CanToggleReadOnly}"
+                                  ToolTip="勾选后该数据源上的写入一律拒绝；SQLite 默认勾选；远程 SQLite 第一期强制只读"/>
                     </controls:FormRow>
 
                     <controls:FormRow Label="限额">
@@ -140,6 +193,7 @@
                                         Text="{Binding TimeoutText, UpdateSourceTrigger=PropertyChanged}"
                                         ToolTip="留空 = 默认 30 秒"/>
                             <CheckBox Content="启用连接池" IsChecked="{Binding UsePooling}" VerticalAlignment="Center"
+                                      Visibility="{Binding IsSqlite, Converter={StaticResource BoolNotToVis}}"
                                       ToolTip="仅直连生效；经 SSH 隧道时自动禁用"/>
                         </StackPanel>
                     </controls:FormRow>
@@ -150,9 +204,10 @@
                                   ToolTip="写操作审批策略；“自动放行”仅用于受信任目标，仍受硬拦截规则约束"/>
                     </controls:FormRow>
 
-                    <TextBlock Text="TLS" Style="{DynamicResource SectionTitleStyle}" Margin="0,8,0,6"/>
+                    <TextBlock Text="TLS" Style="{DynamicResource SectionTitleStyle}" Margin="0,8,0,6"
+                               Visibility="{Binding SupportsSsl, Converter={StaticResource BoolToVis}}"/>
 
-                    <controls:FormRow Label="SSL">
+                    <controls:FormRow Label="SSL" Visibility="{Binding SupportsSsl, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
                             <ComboBox Width="180" ItemsSource="{Binding SslModeOptions}" SelectedIndex="{Binding SslModeIndex}"
                                       IsEnabled="{Binding SupportsSsl}"
@@ -163,7 +218,8 @@
                         </StackPanel>
                     </controls:FormRow>
 
-                    <controls:FormRow Label="CA证书" HelpText="仅在 VerifyCA / VerifyFull 时需要；可选本地 PEM/CRT/CER">
+                    <controls:FormRow Label="CA证书" HelpText="仅在 VerifyCA / VerifyFull 时需要；可选本地 PEM/CRT/CER"
+                                      Visibility="{Binding SupportsSsl, Converter={StaticResource BoolToVis}}">
                         <controls:PathPicker Value="{Binding SslCaFile, Mode=TwoWay}"
                                              IsEnabled="{Binding SupportsSsl}"
                                              Title="选择 CA 证书文件"

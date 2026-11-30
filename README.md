@@ -6,7 +6,7 @@
 [![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-6E56CF.svg)](https://modelcontextprotocol.io/)
 [![AI Assistant](https://img.shields.io/badge/AI%20Assistant-Opencode-blue.svg)](https://opencode.ai/)
 
-> **让 AI 安全地运维你的服务器。** Windows 下的 SSH / 数据库运维 MCP 服务器与 WPF 桌面管理端：统一 SSH、MySQL / PostgreSQL / Redis、资产拓扑、远程桌面、Jenkins、Kubernetes 与 AI 运维助手。
+> **让 AI 安全地运维你的服务器。** Windows 下的 SSH / 数据库运维 MCP 服务器与 WPF 桌面管理端：统一 SSH、MySQL / PostgreSQL / SQL Server / SQLite / Redis、资产拓扑、远程桌面、Jenkins、Kubernetes 与 AI 运维助手。
 
 <p align="center">
   <img src="docs/images/readme/01-home.png" alt="LitSSH MCP 桌面端 · 首页看板" width="960">
@@ -73,7 +73,8 @@
 | 长任务 | `job_start` 后台执行、逐台进度、结构化结果、事件断点续读、取消与任务列表 |
 | AI 运维助手 | Ops 专注 profile、统一意图路由、`ops_record` 知识沉淀、事件/资产画像、可信脚本哈希；长期记忆按资产隔离（工具调用级归属、跨服务器召回防串味、资产名/主机可读标签），支持设置界面配置召回阈值、旧数据资产归属回填、事件自动蒸馏经验草稿、召回遥测与 golden set 回归门禁；SSH 终端内 AI 侧栏限定当前服务器与命令/提权工具，并支持按服务器开关/清空终端记忆 |
 | 批量变更 | 多机并发执行，计划 / 预检 / 金丝雀 / 回滚 |
-| 数据源 | MySQL / PostgreSQL 查询、诊断、写操作审批；Redis 只读、写入与诊断 |
+| 数据源 | MySQL / PostgreSQL / SQL Server 查询、诊断、写操作审批；SQLite 本机或远程 SSH 文件（远程第一期只读，需目标机 sqlite3 3.33+，可指定 sqlite3 路径；远程元数据 30 秒缓存；MCP 不开放写）；Redis 只读、写入与诊断；工作台支持表/视图/存储过程浏览、DDL 查看与分页（SQL Server 2008 兼容） |
+| 数据源 AI | 数据库工作台内按数据源隔离的 AI 侧栏：schema / 表结构检索、只读查询、执行计划与结果回传；写操作执行前 SQL 确认；支持 MySQL / PostgreSQL / SQL Server / SQLite |
 | 容器与服务 | Docker 容器 / 镜像 / 日志 / inspect / stats；systemd 状态与日志 |
 | 日志与 Java | 日志检索、文件发现；Java 进程、线程栈、堆内存、JVM 信息 |
 | 拓扑与体检 | 资产拓扑、上下游依赖、影响面、URL 落地、应用聚合体检 |
@@ -86,26 +87,26 @@
 
 ## MCP 工具
 
-MCP 服务默认暴露 **41 个外部工具 + 1 个宿主内部审批工具**，覆盖 SSH、数据源、Docker、systemd、日志、Java、拓扑、应用体检、长任务和自检。完整参数、返回结构与“用户意图 → 工具”路由见 **[docs/TOOLS.md](docs/TOOLS.md)**。
+MCP 服务默认暴露 **43 个外部工具 + 1 个宿主内部审批工具**，覆盖 SSH、数据源、Docker、systemd、日志、Java、拓扑、应用体检、长任务和自检。完整参数、返回结构与“用户意图 → 工具”路由见 **[docs/TOOLS.md](docs/TOOLS.md)**。
 
 可在 App 的“设置 → 工具分组”或 `config.json` 的 `tools.enabledGroups` 中裁剪工具分组：
 
 ```json
 {
   "tools": {
-    "enabledGroups": ["ssh", "command", "datasource", "mysql", "postgres", "redis", "docker", "service", "log", "java", "topology", "app", "jobs", "guide"]
+    "enabledGroups": ["ssh", "command", "fileTransfer", "datasource", "mysql", "postgres", "redis", "docker", "service", "log", "java", "topology", "app", "jobs", "guide"]
   }
 }
 ```
 
-留空 / 不写 = 全部，`["all"]` = 全部，`["none"]` = 全部停用。
+留空 / 不写 = 全部，`["all"]` = 全部，`["none"]` = 全部停用。SQL Server 使用 `datasource` 组的通用 `sql_query` / `sql_execute`；SQLite 使用 `sql_query`（只读），不需要额外分组。
 
 ## 快速开始
 
 ### 环境要求
 
-- Windows 10 / 11
-- .NET 8 SDK（构建 CLI 需要 .NET 10 SDK）
+- Windows 10 / 11 x64
+- .NET 10 SDK（仓库使用 `.slnx` 解决方案；CLI 目标 `net10.0`，App / MCP / Web 目标 `net8.0`）
 
 ### 编译与测试
 
@@ -135,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File scripts\check-perf.ps1 -Exe release\v1.
 # MCP 服务器
 dotnet publish src/LitSSHmcp.McpServer -c Release -r win-x64 --self-contained -o publish
 
-# 桌面 App（包含内置 MCP 服务器）
+# 桌面 App（单独 publish 不含 mcp/；发布脚本会复制 MCP Server）
 dotnet publish src/LitSSHmcp.App -c Release -r win-x64 --self-contained -o publish-app
 
 # CLI
@@ -145,7 +146,7 @@ dotnet publish src/LitSSHmcp.Cli -c Release -r win-x64 --self-contained -o publi
 dotnet publish src/LitSSHmcp.Web -c Release -r win-x64 --self-contained -o publish-web
 ```
 
-也可以使用 `scripts\build-release.ps1` 一次产出四类发布物。
+也可以使用 `scripts\build-release.ps1` 一次产出四类发布物，并把 MCP Server 复制到 `App\mcp`（App 的 AI 助手会自动探测）。
 
 ### 配置服务器
 
@@ -155,7 +156,7 @@ dotnet publish src/LitSSHmcp.Web -c Release -r win-x64 --self-contained -o publi
 dotnet run --project src/LitSSHmcp.App
 ```
 
-在“SSH 服务器管理”页添加服务器（主机 / 端口 / 账号 / 密码或密钥 / 提权方式），随后可以连接终端、采集快照、查看拓扑，或把 MCP 服务接入 AI 客户端。
+在“SSH 服务器管理”页添加服务器（主机 / 端口 / 账号 / 密码或密钥 / 提权方式），在“数据源”页添加 MySQL / PostgreSQL / SQL Server / SQLite / Redis，随后可以连接终端、采集快照、查看拓扑、打开数据库工作台，或把 MCP 服务接入 AI 客户端。
 
 配置位置：`%APPDATA%\LitSSH\config.json`。完整字段见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md) 和 [`config/config.example.json`](config/config.example.json)。
 
@@ -220,10 +221,10 @@ litssh deny <审批ID>               # 拒绝
 
 | 文档 | 内容 |
 |------|------|
-| [docs/APP_GUIDE.md](docs/APP_GUIDE.md) | 桌面 App 使用指南：页面、终端、文件传输、远程文件在线编辑、数据源、拓扑、AI 助手、设置 |
+| [docs/APP_GUIDE.md](docs/APP_GUIDE.md) | 桌面 App 使用指南：页面、终端、文件传输、远程文件在线编辑、数据源（MySQL / PostgreSQL / SQL Server / SQLite / Redis）、拓扑、AI 助手、设置 |
 | [docs/WEB_GUIDE.md](docs/WEB_GUIDE.md) | Web 助手：启动、账号、安全边界 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构设计：分层、模块、安全、拓扑、线程模型、扩展点 |
-| [docs/TOOLS.md](docs/TOOLS.md) | 41 个常规工具 + 1 个宿主内部工具完整参考 |
+| [docs/TOOLS.md](docs/TOOLS.md) | 43 个常规工具 + 1 个宿主内部工具完整参考 |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | `config.json` 配置字段与示例 |
 | [docs/MCP_CLIENT_SETUP.md](docs/MCP_CLIENT_SETUP.md) | Claude Desktop / Cursor / Cline / CodeBuddy / 开发模式配置 |
 | [docs/SECURITY.md](docs/SECURITY.md) | 安全模型、审批、Web 安全与 sudo 提权 |

@@ -150,6 +150,8 @@ public static class ToolSecurityCatalog
         // 数据源。
         GlobalRead("datasource_list", selfScoped: true);
         DatasourceRead("datasource_test_connection");
+        DatasourceRead("sql_query");
+        DatasourceConditional("sql_execute");
         DatasourceRead("mysql_query");
         DatasourceConditional("mysql_execute");
         DatasourceRead("postgres_query");
@@ -333,6 +335,10 @@ public static class ToolTargetResolver
             return new(Array.Empty<string>(), error ?? status ?? "datasource_not_found", $"ds:{reference}");
 
         var key = $"ds:{datasource.Id}";
+        // 远程 SQLite 实际经 SSH 服务器读取文件：授权矩阵必须同时允许该 SSH 目标。
+        if (datasource.SqliteLocation == SqliteLocation.RemoteSsh &&
+            !string.IsNullOrWhiteSpace(datasource.RemoteServerId))
+            return new(new[] { key, $"ssh:{datasource.RemoteServerId}" }, null, key);
         return new(new[] { key }, null, key);
     }
 

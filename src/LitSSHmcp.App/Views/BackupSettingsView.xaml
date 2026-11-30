@@ -71,7 +71,7 @@
                         BorderThickness="1" CornerRadius="{DynamicResource AppRadiusS}" Padding="10,8" Margin="0,10,0,0">
                     <TextBlock TextWrapping="Wrap" FontSize="{DynamicResource AppFontSizeMicro}"
                                Foreground="{DynamicResource AppTextSecondaryBrush}"
-                               Text="提示：配置中的部分密钥使用 Windows DPAPI 本地用户加密，备份迁移到其他电脑或其他 Windows 用户后可能无法解密，需要重新填写。请妥善保管备份密码。"/>
+                               Text="提示：配置中的部分密钥使用 Windows DPAPI 按「当前电脑 + 当前 Windows 用户」加密，只能在本机原用户环境解密。迁移到其他电脑、改用其他 Windows 用户，或本机重装系统 / 重建用户后都无法解密，恢复后需要重新填写。请妥善保管备份密码。"/>
                 </Border>
             </StackPanel>
         </Border>

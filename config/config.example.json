@@ -87,6 +87,50 @@
       "sslMode": "Preferred",
       "allowPublicKeyRetrieval": false,
       "sslCaFile": null
+    },
+    {
+      "id": "sqlserver-erp-01",
+      "name": "ERP 库",
+      "type": "sqlserver",
+      "host": "192.168.1.102",
+      "port": 1433,
+      "instanceName": "",
+      "username": "erp_app",
+      "password": "enc:xxxx (DPAPI密文, 由管理界面保存时自动生成, 切勿手工填明文以外的占位符)",
+      "defaultDatabase": "erp",
+      "accessMode": "sshTunnel",
+      "tunnelServerId": "db-server-01",
+      "description": "SQL Server 示例；仅 SQL 账号认证，支持命名实例",
+      "tags": ["production", "erp"],
+      "readOnly": false,
+      "maxRows": null,
+      "timeoutSeconds": null,
+      "writeApproval": "Always",
+      "sslMode": "Required",
+      "allowPublicKeyRetrieval": false,
+      "sslCaFile": null
+    },
+    {
+      "id": "sqlite-local-01",
+      "name": "本地分析库",
+      "type": "sqlite",
+      "sqliteLocation": "LocalFile",
+      "filePath": "C:\\data\\sample.db",
+      "description": "本机 SQLite 文件；默认只读，MCP 不开放写",
+      "tags": ["local", "analytics"],
+      "readOnly": true
+    },
+    {
+      "id": "sqlite-remote-01",
+      "name": "远程分析库",
+      "type": "sqlite",
+      "sqliteLocation": "RemoteSsh",
+      "remoteServerId": "web-server-01",
+      "remotePath": "/var/lib/app/app.db",
+      "remoteSqlite3Path": "/home/joolan/opt/sqlite-3.54.1/bin/sqlite3",
+      "description": "远程 SSH SQLite 只读示例；remoteSqlite3Path 可留空使用 PATH 中的 sqlite3，服务器需 3.33+",
+      "tags": ["remote", "analytics"],
+      "readOnly": true
     }
   ],
   "applications": [
@@ -148,7 +192,13 @@
       "mysql",
       "postgres",
       "redis",
+      "docker",
+      "service",
+      "log",
+      "java",
       "topology",
+      "app",
+      "jobs",
       "guide"
     ]
   },

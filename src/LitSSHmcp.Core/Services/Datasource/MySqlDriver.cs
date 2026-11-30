@@ -4,7 +4,7 @@ using MySqlConnector;
 
 namespace LitSSHmcp.Core.Services.Datasource;
 
-public class MySqlDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjectExplorer
+public class MySqlDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjectExplorer, ISchemaObjectDefinitionProvider
 {
     private readonly IMySqlConnectionProvider _connectionProvider;
 
@@ -386,6 +386,30 @@ public class MySqlDriver : IDatasourceDriver, IDatabaseExplorer, ISchemaObjectEx
             list.Add(new DbObjectInfo { Name = reader.GetString(0) });
         return list;
     }
+
+    public async Task<string?> GetObjectDefinitionAsync(
+        DataSourceConfig ds, string database, DbObjectDefinitionKind kind,
+        string schema, string name, CancellationToken ct = default)
+    {
+        using var session = await _connectionProvider.OpenAsync(ds, ct);
+        await using var cmd = session.Connection.CreateCommand();
+        cmd.CommandText = BuildDefinitionSql(kind, string.IsNullOrWhiteSpace(schema) ? database : schema, name);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            return null;
+        // SHOW CREATE VIEW: View, Create View, ...；SHOW CREATE PROCEDURE: Procedure, sql_mode, Create Procedure, ...
+        var ordinal = kind == DbObjectDefinitionKind.View ? 1 : 2;
+        return ordinal < reader.FieldCount && !reader.IsDBNull(ordinal)
+            ? Convert.ToString(reader.GetValue(ordinal))
+            : null;
+    }
+
+    internal static string BuildDefinitionSql(DbObjectDefinitionKind kind, string database, string name)
+        => kind == DbObjectDefinitionKind.View
+            ? $"SHOW CREATE VIEW {QuoteMySql(database)}.{QuoteMySql(name)}"
+            : $"SHOW CREATE PROCEDURE {QuoteMySql(database)}.{QuoteMySql(name)}";
+
+    private static string QuoteMySql(string ident) => "`" + ident.Replace("`", "``") + "`";
 
     public async Task<IReadOnlyList<DbIndexInfo>> ListIndexesAsync(DataSourceConfig ds, string database, string table, string? schema = null, CancellationToken ct = default)
     {

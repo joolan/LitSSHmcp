@@ -1708,9 +1708,11 @@ public class SshService : ISshService
                 var stderr = new StringBuilder();
 
                 var execTask = cmd.ExecuteAsync(ct);
-                var outTask = Task.Run(() => PumpStream(cmd.OutputStream, stdout, onStdout));
-                var errTask = Task.Run(() => PumpStream(cmd.ExtendedOutputStream, stderr, onStderr));
 
+                // 关键：stdin 必须在命令刚启动后立即写入，不能等输出泵初始化完。
+                // 否则 sqlite3 / rsync 等读 stdin 的命令可能先看到 EOF 直接退出，
+                // 表现为「命令成功但没有任何输出」（远程 SQLite 会把空结果误当成 0 行）。
+                string? stdinError = null;
                 if (stdinText is not null)
                 {
                     try
@@ -1720,11 +1722,15 @@ public class SshService : ISshService
                         await input.WriteAsync(bytes, ct).ConfigureAwait(false);
                         await input.FlushAsync(ct).ConfigureAwait(false);
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // 通道可能已关闭；以退出码为准
+                        stdinError = ex.Message;
+                        Log($"写入命令 stdin 失败: {ex.Message}", "ERROR");
                     }
                 }
+
+                var outTask = Task.Run(() => PumpStream(cmd.OutputStream, stdout, onStdout));
+                var errTask = Task.Run(() => PumpStream(cmd.ExtendedOutputStream, stderr, onStderr));
 
                 try { await execTask.ConfigureAwait(false); }
                 catch { /* 退出码/错误在下方汇总 */ }
@@ -1733,7 +1739,7 @@ public class SshService : ISshService
                 catch { /* 流在命令结束时被释放，忽略 */ }
 
                 sw.Stop();
-                var ok = cmd.ExitStatus == 0;
+                var ok = cmd.ExitStatus == 0 && stdinError is null;
                 var res = new CommandResult
                 {
                     Success = ok,
@@ -1742,7 +1748,9 @@ public class SshService : ISshService
                     ExitCode = cmd.ExitStatus ?? -1,
                     Duration = sw.Elapsed
                 };
-                if (!ok && cmd.ExitStatus is null && res.Error.Length == 0)
+                if (stdinError is not null)
+                    res.Error = "写入命令输入失败: " + stdinError;
+                else if (!ok && cmd.ExitStatus is null && res.Error.Length == 0)
                     res.Error = "命令未返回退出码（连接中断或超时）";
                 return RedactResult(res, server);
             }

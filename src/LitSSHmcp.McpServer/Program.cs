@@ -88,6 +88,8 @@ builder.Services.AddSingleton<ISecurityOptionsProvider, SecurityOptionsProvider>
         // 脚本内容风险扫描(服务端权威): 上传/执行脚本前的规则分析, 报告附在审批弹窗
         builder.Services.AddSingleton<ScriptRiskAnalyzer>();
 builder.Services.AddSingleton<ISqlFilterService, SqlFilterService>();
+// SQL 工具公共核心：mysql_*/postgres_* 兼容别名与通用 sql_* 工具共用同一套闸门与审计链路。
+builder.Services.AddSingleton<SqlToolCore>();
 builder.Services.AddSingleton<IGuardedCommandService, GuardedCommandService>();
 builder.Services.AddSingleton(new McpSessionTracker(sessionId));
 builder.Services.AddSingleton<ISshKnownHostsStore, FileSshKnownHostsStore>();
@@ -99,6 +101,11 @@ builder.Services.AddSingleton<ITargetWriteMutex>(_ => new FileTargetWriteMutex(C
 
 builder.Services.AddSingleton<IMySqlConnectionProvider, MySqlConnectionProvider>();
 builder.Services.AddSingleton<IPostgresConnectionProvider, PostgresConnectionProvider>();
+builder.Services.AddSingleton<ISqlServerConnectionProvider, SqlServerConnectionProvider>();
+// SQLite 本机文件：无隧道/无网络目标，provider 仅持有连接串构建与只读意图分流。
+builder.Services.AddSingleton<ISqliteConnectionProvider, SqliteConnectionProvider>();
+// 远程 SQLite（第一期只读）：通过 SSH 在目标机执行 sqlite3 CLI。
+builder.Services.AddSingleton<IRemoteSqliteExecutor, RemoteSqliteExecutor>();
 // Redis: 裸 provider 供"测试连接/健康检查"用（每次新建连接，反映真实连通性）；
 // redis_read/redis_execute/redis_diagnostics 注入 RedisSessionCache 复用连接与 SSH 隧道
 // （每调用新建连接时隧道模式多花 1~3s，且 SELECT 切库只对当次连接生效——下一调用又回默认库）。
@@ -111,6 +118,8 @@ builder.Services.AddSingleton(sp => new RedisSessionCache(sp.GetRequiredService<
 builder.Services.AddSingleton<IDatasourceDriver, MySqlDriver>();
 builder.Services.AddSingleton<IDatasourceDriver, PostgresDriver>();
 builder.Services.AddSingleton<IDatasourceDriver, RedisDriver>();
+builder.Services.AddSingleton<IDatasourceDriver, SqliteDriver>();
+builder.Services.AddSingleton<IDatasourceDriver, SqlServerDriver>();
 builder.Services.AddSingleton<IDatasourceDriverRegistry, DatasourceDriverRegistry>();
 builder.Services.AddSingleton<ITopologyService, TopologyService>();
 builder.Services.AddSingleton<IAssetIdentityStore, AssetIdentityStore>();
@@ -160,7 +169,8 @@ var mcp = builder.Services
 if (enabledToolGroups.Contains(ToolGroups.Ssh)) mcp = mcp.WithTools<ServerTools>().WithTools<SnapshotTools>().WithTools<SnapshotDiffTools>();
 if (enabledToolGroups.Contains(ToolGroups.Command)) mcp = mcp.WithTools<CommandTools>().WithTools<SudoTools>();
 if (enabledToolGroups.Contains(ToolGroups.FileTransfer)) mcp = mcp.WithTools<FileTransferTools>();
-if (enabledToolGroups.Contains(ToolGroups.Datasource)) mcp = mcp.WithTools<DatasourceTools>();
+// 通用 sql_* 与数据源管理同组；新 SQL 库接入后自动可用，无需按库新增工具。
+if (enabledToolGroups.Contains(ToolGroups.Datasource)) mcp = mcp.WithTools<DatasourceTools>().WithTools<SqlTools>();
 if (enabledToolGroups.Contains(ToolGroups.Mysql)) mcp = mcp.WithTools<MysqlTools>();
 if (enabledToolGroups.Contains(ToolGroups.Postgres)) mcp = mcp.WithTools<PostgresTools>();
 if (enabledToolGroups.Contains(ToolGroups.Redis)) mcp = mcp.WithTools<RedisTools>();

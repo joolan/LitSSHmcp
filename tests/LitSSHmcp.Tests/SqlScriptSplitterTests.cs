@@ -49,6 +49,37 @@ public class SqlScriptSplitterTests
         => Assert.Equal(new[] { "select `a;b` from t" }, Texts("select `a;b` from t"));
 
     [Fact]
+    public void Bracket_identifier_with_semicolon_is_ignored()
+        => Assert.Equal(new[] { "select [a;b] from t" }, Texts("select [a;b] from t"));
+
+    [Fact]
+    public void Bracket_identifier_with_escaped_close_bracket_is_ignored()
+        => Assert.Equal(new[] { "select [a]]b;c]", "select 2" }, Texts("select [a]]b;c]; select 2"));
+
+    [Fact]
+    public void Go_on_own_line_is_a_batch_separator()
+        => Assert.Equal(new[] { "select 1", "select 2" }, Texts("select 1\nGO\nselect 2"));
+
+    [Fact]
+    public void Go_is_case_insensitive_and_allows_trailing_comment()
+        => Assert.Equal(new[] { "select 1", "select 2" }, Texts("select 1\n  go -- next batch\nselect 2"));
+
+    [Fact]
+    public void Go_at_end_of_script_is_separator()
+        => Assert.Equal(new[] { "select 1" }, Texts("select 1\nGO"));
+
+    [Fact]
+    public void Go_inside_identifier_or_string_is_not_a_separator()
+    {
+        Assert.Single(Texts("select [go] from t"));
+        Assert.Single(Texts("select 'go'"));
+    }
+
+    [Fact]
+    public void Go_embedded_in_text_is_not_a_separator()
+        => Assert.Single(Texts("select 1 as go from t"));
+
+    [Fact]
     public void StatementAt_picks_statement_under_caret()
     {
         const string sql = "select 1;\nselect 22;\nselect 333";

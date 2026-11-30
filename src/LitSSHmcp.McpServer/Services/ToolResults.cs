@@ -418,6 +418,17 @@ public sealed class DatasourceSummaryDto
     public string AccessMode { get; set; } = string.Empty;
     public string? TunnelServerId { get; set; }
     public string? TunnelServer { get; set; }
+
+    /// <summary>SQLite 位置：LocalFile / RemoteSsh；其它类型为 null。</summary>
+    public string? SqliteLocation { get; set; }
+
+    /// <summary>远程 SQLite 的 SSH 服务器 Id/名称（仅 RemoteSsh，且调用者可见时）。</summary>
+    public string? RemoteServerId { get; set; }
+    public string? RemoteServer { get; set; }
+
+    /// <summary>远程 SQLite 文件路径（仅 RemoteSsh，且调用者可见时）。</summary>
+    public string? RemotePath { get; set; }
+
     public string? Description { get; set; }
     public string[] Tags { get; set; } = Array.Empty<string>();
     public string[] AccessibleFromSshServers { get; set; } = Array.Empty<string>();

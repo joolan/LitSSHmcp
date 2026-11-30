@@ -6,6 +6,40 @@
 
 ### 新增
 
+- **SQLite 远程 SSH 文件（第一期只读）**：数据源新增 `sqliteLocation`（`LocalFile` / `RemoteSsh`）、`remoteServerId`、`remotePath`、可选 `remoteSqlite3Path`；远程模式通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+ `-json`；路径留空使用 PATH，多版本环境可指定独立高版本），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致，每次查询一条 SSH 命令），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，不下载整库。新增 `IRemoteSqliteExecutor` / `RemoteSqliteExecutor`，`SqliteDriver` 的本机与远程分支共用对象浏览、视图定义、执行计划与诊断；远程写统一拒绝，MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`。安全加固：硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；远程路径固定、扩展名校验；MCP 授权目标同时校验 `ds:<id>` 与 `ssh:<serverId>`；数据源编辑页支持本机/远程切换、SSH 服务器与远程路径，远程强制只读；远程表/视图/列/索引/外键/视图定义使用 30 秒短 TTL 缓存，工作台「刷新对象」清空缓存，降低 SSH 命令频率与目标限流压力。测试新增 `RemoteSqliteExecutorTests`（25 项）与 `SqliteMetadataCacheTests`（2 项）并同步配置/工具/安全文档。
+
+- **SQL Server 数据源正式接入（SQLite / SQL Server 扩展第 3 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2 之后；复用第 2 批方言基础设施，桌面 AI 与 MCP 通用 SQL 工具同步放开。
+  - **驱动与连接**：Core 新增 `Microsoft.Data.SqlClient 7.1.1`（`ProtectedData` 随之升至 9.0.18 消除传递降级）；新增 `SqlServerConnectionProvider`（复用限流租约 + SSH 隧道，仅 SQL 账号认证，SslMode→Encrypt/TrustServerCertificate 映射，隧道下强制信任证书并禁池，`instanceName` 命名实例校验）与 `SqlServerDriver`（`IDatasourceDriver` + `IDatabaseExplorer` + `ISchemaObjectExplorer`：`sys.*` catalog 元数据、DMV 诊断、`SHOWPLAN_XML` 执行计划 finally 复位、`ReadRow` 归一化 Guid/TimeSpan/DateTimeOffset/SqlDecimal）。
+  - **配置与 UI**：`DataSourceConfig.InstanceName`（纳入 `DatasourceEffective` 逐字段复制）；编辑页类型下拉加 SQL Server、默认端口 1433、命名实例输入框；显示名/工作台白名单/管理页右键菜单/空态提示全链路放开。
+  - **执行计划与 AI**：`SqlPlanParser.ParseSqlServerXml` 解析 ShowplanXML 的 RelOp 树；工作台计划分支拆到 `DbWorkbenchViewModel.SqlServer.cs` 守行数预算；数据源 AI 类型显示名与 T-SQL 方言提示词（`[schema].[name]` / `@pN` / 分页优先 `TOP`、明确 2012+ 才用 `OFFSET…FETCH` / `N'…'`、禁用 EXEC/OPENROWSET 等）。
+  - **MCP**：通用 `sql_query`/`sql_execute` 经注册表自动派发到 SQL Server，`sql_execute` 可用（SQLite 仍只读）；无需新增专属工具。
+  - **验证**：新增 `SqlServerDriverTests` 17 项（纯逻辑：连接串/TLS 映射/实例名校验/元数据 SQL/SHOWPLAN/归一化/registry）、`SqlPlanParserTests` 3 项、`SqlServerDatasourceTests` 13 项（四处 DI/类型映射/白名单/InstanceName 复制/AI 提示词）、`SqlToolsTests` 派发 1 项；构建 0 警告 0 错误。
+  - **真实库端到端**：新增 `SqlServerEndToEndTests` 2 项（`LITSSH_TEST_SQLSERVER=1` 门控，默认跳过），对真实 SQL Server 实测连接/对象浏览/值归一化（Guid/decimal/varbinary/offset/中文）/SHOWPLAN 复位/DMV 诊断/写入闭环（CREATE-INSERT-回读-DROP）/注册表派发全链路通过。注意：旧实例（如 SQL Server 2008）协商 TLS 1.0 时 SqlClient 会打印过时协议安全警告，仅提示不影响功能。
+
+- **SQL Server 方言预备（SQLite / SQL Server 扩展第 2 批，仅基础设施）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2；不新增驱动、不接 AI、不做集成认证，正式接入时直接复用本批成果。
+  - **SQL 拆分器**：`SqlScriptSplitter` 支持 SQL Server 方括号标识符 `[name]`（含 `]]` 转义）与独占一行的 `GO` 批处理指令（大小写不敏感、允许行尾注释），两者都作为语句边界；`SqlFilterConfig.IsMultiStatement` 改为复用拆分器，GO 同步计入多语句，闸门判定与实际执行拆分不再失配。
+  - **方言集中化**：新增 `SqlDialect` 统一标识符引用、INSERT 占位符、分页样本 SQL、字面量；SQL Server 走 `[schema].[name]` / `@pN` / `OFFSET…FETCH`（缺 ORDER BY 时补常量排序）/ `N'…'` / `0x…`，MySQL/PG/SQLite 输出逐字节不变。工作台 VM 与「复制为 UPDATE」改走 helper，避免大 VM 继续膨胀。
+  - **闸门补漏**：`WAITFOR DELAY/TIME` 从「仅在 ExpensiveRegexes 告警但首关键字不进只读白名单、写通道可静默执行」改为读写通道硬拦截。
+  - 新增 `SqlDialectTests` 10 项、拆分器 7 项、GO/WAITFOR 闸门 2 项；构建 0 警告 0 错误，全量串行 2900 项全过（Agent 541 / McpServer 292 / Core 1099 / App 797 / Web 171）。
+
+- **SQLite 数据源支持（SQLite / SQL Server 扩展第 1 批，本机文件）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 1。
+  - **配置**：`DataSourceConfig.FilePath`（本机 `.db/.sqlite/.sqlite3`）与非持久化 `ForceReadOnly`（`[JsonIgnore]` 只读意图）；编辑页类型下拉加 SQLite、文件路径选择框、隐藏主机/端口/账号/隧道/TLS，默认勾选只读；`DatasourceEditViewModel`/保存校验路径存在性与扩展名。
+  - **驱动**：新增 `SqliteConnectionProvider`（按只读意图选 `Mode=ReadOnly`/`ReadWrite`，本机文件无隧道）与 `SqliteDriver`（`IDatasourceDriver`+`IDatabaseExplorer`+`ISchemaObjectExplorer`：`sqlite_master`/PRAGMA 元数据、`EXPLAIN QUERY PLAN`、轻量文件诊断）。
+  - **只读意图分流**：`Effective` 新增 `forceReadOnly` 参数（默认真），读路径与 AI 会话强制只读、工作台显式写入模式传 false；`FilePath` 纳入逐字段复制；实现从 `DbWorkbenchViewModel` 拆到 `DatasourceEffective.cs` 以守结构预算。
+  - **接入**：MCP `Program.cs`、App 工厂两处驱动数组、编辑页测试连接注册表均注册新驱动；工作台/管理页/AI 三处类型白名单与显示名同步放开 `sqlite`；AI 系统提示词补 SQLite 方言指引。
+  - **验证**：新增 `SqliteDriverTests`（18 项，真实临时 .db 端到端：只读引擎兜底、PRAGMA 元数据、EXPLAIN、诊断）与 `SqliteDatasourceFirstBatchTests`（8 项）；全量 2881 项通过，构建 0 警告 0 错误。真实数据库端到端（含 AI 三工具实调）仍待有库环境补做。
+- **SQL 闸门底座加固（SQLite / SQL Server 扩展第 0 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 0。
+  - **规则合并取代替换**：`SqlFilterConfig.MergeWithDefaults` 以内置默认规则为底与用户配置取并集（`OrdinalIgnoreCase` 去重、保序、空数组仍保留默认、幂等），`SecurityOptionsProvider` 读取时调用——老用户保存过的配置也能拿到新增规则；已退役关键字 `use` 在合并时强制剔除。
+  - **dollar-quote 误报修复**：统一 `SanitizeForPatterns` 清洗字符串/注释/PostgreSQL `$$…$$`、`$tag$…$tag$` 后再做 Blocked/Sensitive/Expensive/IsMultiStatement 匹配；`SELECT $$sleep(1)$$` 不再误报告警、`SELECT $$DELETE …$$` 不再误判敏感、字面量中的分号不再误判多语句。
+  - **新库规则矩阵**：SQLite 补 `load_extension`/`ATTACH`/`DETACH`/写类 PRAGMA/`sqlite_master` 改写阻断与 `randomblob`/`zeroblob`/`WITH RECURSIVE` 资源告警；只读 PRAGMA 内省放行。SQL Server 补 `EXEC` 简写 + `xp_cmdshell`/`sp_executesql`/`sp_OACreate`/链接服务器、`OPENROWSET`/`OPENDATASOURCE`/`OPENQUERY`/`BULK INSERT` 阻断。
+  - 新增测试 33 项（`SqlFilterHardeningTests`）；全量构建 0 警告 0 错误，串行测试 2847 项全过。
+
+- **MCP SQL 工具收敛：通用 `sql_query` / `sql_execute` + 兼容别名**：不再按数据库类型复制工具（MySQL/PG 两套原各约 345 行、归一化后仅差 7 行文案）。
+  - 新增 `SqlToolCore`：resolve / 只读与写过滤 / 审批 / 超时 / 脱敏 / 审计 / 结果 DTO 统一实现，`mysql_*` / `postgres_*` 保留工具名与参数注解、内部转调（行为不变）。
+  - `sql_query`（datasource 组）按数据源 `type` 从注册表派发，支持 `action=query/explain/diagnostics`；无诊断实现的类型返回 `status:"unsupported"`。`sql_execute` 支持 MySQL/PG，SQLite 本期只读返回 `unsupported_type`。
+  - 安全目录与写闸门同步注册 `sql_*`；`docs/TOOLS.md` / `mcp_usage_guide` 清单同步，外部工具 41→43、宿主 42→44。
+  - 新增 `SqlToolsTests` 8 项（派发/别名类型约束/SQLite 写拒绝/闸门）；全量 2855 项通过。
+
 - **数据源 AI 第三批（schema 摘要 TTL 缓存，U2）**：大库下数据源 AI 每次刷新上下文都全量查元数据（`ListTablesAsync` + 选中表 `ListColumnsAsync`），延迟与数据库负载偏高。
   - **分层 TTL 缓存**：新增 `TtlCache<T>`（惰性剔除、时钟可注入）；`DatasourceAiContextBuilder` 对表清单（按 数据源+库）与单表列（按 数据源+库+表）分别缓存 5 分钟。切表只 miss 新表的列，表清单继续命中；手动「刷新」按钮 `forceRefresh` 清缓存重建。
   - 工具路径 `datasource_schema` 保持实时查询（模型显式问结构时给最新），不受缓存影响；数据源/库切换本就重建 VM，缓存天然隔离。
@@ -116,7 +150,21 @@
 - **召回遥测**：新增 `agent_recall_log`，记录每轮查询、命中 id/分数/键与两类有效阈值（含零命中）；回合收尾按「助手回答是否提到命中 key」「用户是否在纠正上一轮结论」回填 Referenced / Corrected，为阈值校准与噪声清理提供依据。
 - **golden set 回归门禁**：新增 `Fixtures/recall-golden.json`（34 条真实会话 query + 10 条边界 case）与 `MemoryRecallGoldenSetTests`，用确定性主题向量做门禁：Recall ≥ 0.80、MRR ≥ 0.50。
 
+### 修复
+
+- **远程 SQLite 测试连接正常但工作台 0 表**：原实现依赖 SSH 命令 stdin 把 SQL 送给 `sqlite3`，在部分 SSH.NET/sshd 组合下 `sqlite3` 会先看到 EOF 直接退出（退出码 0、无输出），被解析成“成功但 0 行”。现在远程 SQLite 改为**把 SQL 作为 `sqlite3` 参数直接执行**（与手工命令一致），前置 `PRAGMA query_only=ON`，每次查询只发起一条 SSH 命令，既避开 stdin/管道差异，也显著降低目标限流压力。同时 `SshService.ExecuteStreamingAsync` 的 stdin 写入时序也修正，供其他 stdin 场景使用；测试连接会显示表数，工作台远程空表时提示检查 remotePath/权限/WAL。
+
+- **SQL Server 2008 工作台分页语法错误**：双击表预览/生成 SELECT 时不再对 2008(10.x) 生成 `OFFSET … FETCH NEXT`（该语法 2012+ 才支持）。第一页与样本查询统一改用 `TOP (n)`；后续页按服务器主版本号分流：2012+ 继续 `OFFSET…FETCH`，2008 及更早用 `TOP (offset+pageSize)` 后由客户端跳过前 offset 行。主版本号在读取数据库列表时顺带缓存，探测失败按旧版兼容处理，避免旧库再次报错；数据源 AI 的 T-SQL 提示词同步改为「优先 TOP，明确 2012+ 才用 OFFSET/FETCH」。
+
 ### 优化
+
+- **远程 SQLite 元数据短 TTL 缓存**：远程 SQLite 的表、视图、列、索引、外键和视图定义按数据源/路径缓存 30 秒；选表、展开表和来回切换复用缓存，工作台「刷新对象」会清空该数据源缓存。这样普通浏览只发极少量 SSH 命令，降低触发 `rate_limit_exceeded` 的概率；数据源 AI 的 `datasource_schema` 同样受益，但外部改表后最多滞后 30 秒。
+
+- **对象树支持查看视图 / 存储过程定义**：右键视图或存储过程选择「查看定义 (DDL)」，或双击存储过程，即可在只读代码窗口查看完整 DDL（行号、语法高亮、横向/纵向滚动条可拖动、可复制）。MySQL 用 `SHOW CREATE`，PostgreSQL 用 `pg_get_viewdef` / `pg_get_functiondef`（同名重载函数全部拼接），SQL Server 读取 `sys.sql_modules`（加密对象/权限不足时给出明确提示），SQLite 读取 `sqlite_master` 中的视图定义；新增 `ISchemaObjectDefinitionProvider` 可选能力，未实现的数据源类型会提示不支持。
+
+- **数据源列表「类型」列加宽**：列宽由 60 调到 120，完整显示「SQL Server」等较长类型名，避免被截断。
+
+- **备份计划弹窗补充 DPAPI 解密范围提示**：新建 / 编辑备份计划时，在备份密码下方用警示卡片明确「备份中的部分密码 / 密钥由 Windows DPAPI 按当前电脑 + 当前 Windows 用户加密，只能在本机原用户环境解密；换电脑、换 Windows 用户或本机重装系统 / 重建用户后都无法解密，恢复后需重新填写」，避免用户误以为还原后即可直接使用。存储维护页与恢复向导的同类提示同步加强。
 
 - **Jenkins 任务搜索支持描述与多关键词**：搜索框从「名称/路径子串」扩展为「名称 + 路径 + 描述」，空格分隔的多个关键词按 AND 匹配（如 `deploy 生产`）；结果按名称命中 > 路径命中 > 描述命中排序，描述命中时在结果第二行显示去 HTML 后的摘要片段；搜索框内按 Esc 可清空已输入关键字，搜索框提示与使用指南同步更新。任务列表仅在初次加载/展开文件夹时请求 `description`，5 秒状态轮询不带描述并在更新节点时保留已取到的描述，避免长描述放大轮询流量；列表描述截断到 4000 字符，完整描述仍由详情接口返回。搜索范围仍限于已加载的任务树/View，未展开文件夹不参与匹配。
 

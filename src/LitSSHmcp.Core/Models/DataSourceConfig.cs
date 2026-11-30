@@ -1,9 +1,18 @@
+using System.Text.Json.Serialization;
+
 namespace LitSSHmcp.Core.Models;
 
 public enum AccessMode
 {
     Direct,
     SshTunnel
+}
+
+/// <summary>SQLite 文件位置：本机文件，或远程 SSH 服务器上的文件（第一期只读）。</summary>
+public enum SqliteLocation
+{
+    LocalFile,
+    RemoteSsh
 }
 
 /// <summary>数据源写操作审批策略。</summary>
@@ -43,6 +52,31 @@ public class DataSourceConfig
     public string Username { get; set; } = string.Empty;
     public string? Password { get; set; }
     public string? DefaultDatabase { get; set; }
+
+    /// <summary>SQLite 本机数据库文件路径（仅 SqliteLocation=LocalFile）。</summary>
+    public string? FilePath { get; set; }
+
+    /// <summary>SQLite 文件位置（仅 type=sqlite 使用；默认本机文件，序列化时省略默认值）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SqliteLocation SqliteLocation { get; set; } = SqliteLocation.LocalFile;
+
+    /// <summary>远程 SQLite 所在的 SSH 服务器 Id（仅 SqliteLocation=RemoteSsh）。</summary>
+    public string? RemoteServerId { get; set; }
+
+    /// <summary>远程 SQLite 文件绝对路径（仅 SqliteLocation=RemoteSsh；第一期只读）。</summary>
+    public string? RemotePath { get; set; }
+
+    /// <summary>
+    /// 远程 SQLite 使用的 sqlite3 可执行文件绝对路径（可选；留空 = PATH 中的 sqlite3）。
+    /// 多版本环境可指向独立安装的高版本，例如 /home/user/opt/sqlite-3.54.1/bin/sqlite3。
+    /// </summary>
+    public string? RemoteSqlite3Path { get; set; }
+
+    /// <summary>
+    /// SQL Server 命名实例名（仅 type=sqlserver 使用；留空 = 默认实例，走 Port）。
+    /// 本期认证仅 SQL 账号（Username/Password），不扩展 Windows 集成认证。
+    /// </summary>
+    public string? InstanceName { get; set; }
     public AccessMode AccessMode { get; set; } = AccessMode.Direct;
     public string? TunnelServerId { get; set; }
     public string? Group { get; set; }
@@ -68,6 +102,14 @@ public class DataSourceConfig
 
     /// <summary>只读数据源：拒绝该数据源上的所有写操作（mysql_execute / redis_execute）。</summary>
     public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// 只读意图（运行时，不持久化）：连接层据此把 SQLite 打开为 Mode=ReadOnly，
+    /// 作为引擎级兜底；AI 会话与工作台只读路径为真，工作台显式写入模式为假。
+    /// 其它数据库类型忽略此标志，仍由账号权限与 SQL 闸门约束。
+    /// </summary>
+    [JsonIgnore]
+    public bool ForceReadOnly { get; set; }
 
     /// <summary>写操作审批策略：Always=一律桌面确认（默认）；AutoApprove=跳过桌面确认（仍受硬拦截规则）。</summary>
     public WriteApprovalMode WriteApproval { get; set; } = WriteApprovalMode.Always;

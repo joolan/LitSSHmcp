@@ -26,6 +26,12 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
     private int _typeIndex;
     private string _host = string.Empty;
     private string _portText = "3306";
+    private string _filePath = string.Empty;
+    private int _sqliteLocationIndex;
+    private string _remotePath = string.Empty;
+    private string _sqlite3Path = string.Empty;
+    private int _remoteServerIndex;
+    private string _instanceName = string.Empty;
     private string _username = string.Empty;
     private string _defaultDatabase = string.Empty;
     private string _description = string.Empty;
@@ -71,6 +77,9 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
         TunnelServerOptions = new[] { "(自动, 按关系推导)" }
             .Concat(_servers.Select(s => $"{s.Name} ({s.Host})"))
             .ToArray();
+        RemoteServerOptions = new[] { "(请选择 SSH 服务器)" }
+            .Concat(_servers.Select(s => $"{s.Name} ({s.Host})"))
+            .ToArray();
 
         SaveCommand = new RelayCommand(_ => Save(), _ => !_viewOnly);
         CancelCommand = new RelayCommand(_ => Cancel());
@@ -79,9 +88,15 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
         if (datasource != null)
         {
             Name = datasource.Name;
-            TypeIndex = datasource.Type.ToLowerInvariant() switch { "redis" => 1, "postgres" => 2, _ => 0 };
+            TypeIndex = datasource.Type.ToLowerInvariant() switch { "redis" => 1, "postgres" => 2, "sqlite" => 3, "sqlserver" or "sql server" => 4, _ => 0 };
             Host = datasource.Host;
             PortText = datasource.Port.ToString();
+            FilePath = datasource.FilePath ?? string.Empty;
+            SqliteLocationIndex = datasource.SqliteLocation == SqliteLocation.RemoteSsh ? 1 : 0;
+            RemotePath = datasource.RemotePath ?? string.Empty;
+            Sqlite3Path = datasource.RemoteSqlite3Path ?? string.Empty;
+            RemoteServerIndex = ResolveRemoteServerIndex(datasource.RemoteServerId);
+            InstanceName = datasource.InstanceName ?? string.Empty;
             Username = datasource.Username;
             DefaultDatabase = datasource.DefaultDatabase ?? string.Empty;
             Description = datasource.Description ?? string.Empty;
@@ -97,7 +112,7 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             RuntimeComposeService = datasource.RuntimeComposeService ?? string.Empty;
             AccessModeIndex = datasource.AccessMode == AccessMode.SshTunnel ? 1 : 0;
             TunnelServerIndex = ResolveTunnelIndex(datasource.TunnelServerId);
-            ReadOnlyMode = datasource.ReadOnly;
+            ReadOnlyMode = datasource.ReadOnly || datasource.SqliteLocation == SqliteLocation.RemoteSsh;
             MaxRowsText = datasource.MaxRows?.ToString() ?? string.Empty;
             TimeoutText = datasource.TimeoutSeconds?.ToString() ?? string.Empty;
             WriteApprovalIndex = datasource.WriteApproval == WriteApprovalMode.AutoApprove ? 1 : 0;
@@ -109,10 +124,19 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
         else if (prefill != null)
         {
             Name = string.IsNullOrWhiteSpace(prefill.Name) ? prefill.Host : prefill.Name;
-            TypeIndex = prefill.Type.ToLowerInvariant() switch { "redis" => 1, "postgres" => 2, _ => 0 };
+            TypeIndex = prefill.Type.ToLowerInvariant() switch { "redis" => 1, "postgres" => 2, "sqlite" => 3, "sqlserver" or "sql server" => 4, _ => 0 };
             Host = prefill.Host;
             PortText = prefill.Port.ToString();
+            FilePath = prefill.FilePath ?? string.Empty;
+            SqliteLocationIndex = prefill.SqliteLocation == SqliteLocation.RemoteSsh ? 1 : 0;
+            RemotePath = prefill.RemotePath ?? string.Empty;
+            Sqlite3Path = prefill.RemoteSqlite3Path ?? string.Empty;
+            RemoteServerIndex = ResolveRemoteServerIndex(prefill.RemoteServerId);
         }
+
+        // SQLite 数据源默认勾选只读（本机文件定位：分析优先，写入需显式取消勾选 + 写入模式）。
+        if (TypeIndex == 3 && datasource is null)
+            _readOnlyMode = true;
 
         if (_viewOnly)
             _statusMessage = "只读查看：不能修改或保存配置。";
@@ -124,6 +148,7 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
     public string CancelButtonText => _viewOnly ? "关闭" : "取消";
 
     public string[] TunnelServerOptions { get; }
+    public string[] RemoteServerOptions { get; }
 
     public string Name
     {
@@ -142,6 +167,11 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(SupportsSsl));
             OnPropertyChanged(nameof(IsMySql));
+            OnPropertyChanged(nameof(IsSqlite));
+            OnPropertyChanged(nameof(IsSqliteLocal));
+            OnPropertyChanged(nameof(IsSqliteRemote));
+            OnPropertyChanged(nameof(CanToggleReadOnly));
+            OnPropertyChanged(nameof(IsSqlServer));
 
             // 切换类型时, 如果端口还是另一类型的默认值, 自动带出本类型默认端口
             if (string.IsNullOrWhiteSpace(PortText) || PortText.Trim() == previousDefault)
@@ -153,6 +183,8 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
     {
         1 => "6379",   // Redis
         2 => "5432",   // PostgreSQL
+        3 => "0",      // SQLite：本机文件，无端口
+        4 => "1433",   // SQL Server 默认实例端口
         _ => "3306"    // MySQL
     };
 
@@ -166,6 +198,62 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
     {
         get => _portText;
         set { _portText = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>SQLite 本机数据文件路径（仅 SqliteLocation=LocalFile）。</summary>
+    public string FilePath
+    {
+        get => _filePath;
+        set { _filePath = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>SQLite 位置：0=本机文件，1=远程 SSH 文件（第一期只读）。</summary>
+    public int SqliteLocationIndex
+    {
+        get => _sqliteLocationIndex;
+        set
+        {
+            if (_sqliteLocationIndex == value) return;
+            _sqliteLocationIndex = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsSqliteLocal));
+            OnPropertyChanged(nameof(IsSqliteRemote));
+            OnPropertyChanged(nameof(CanToggleReadOnly));
+            if (value == 1)
+                ReadOnlyMode = true;
+        }
+    }
+
+    public bool IsSqliteLocal => IsSqlite && SqliteLocationIndex == 0;
+    public bool IsSqliteRemote => IsSqlite && SqliteLocationIndex == 1;
+    public bool CanToggleReadOnly => !IsSqliteRemote;
+
+    /// <summary>远程 SQLite 文件绝对路径（仅 SqliteLocation=RemoteSsh）。</summary>
+    public string RemotePath
+    {
+        get => _remotePath;
+        set { _remotePath = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>远程 sqlite3 可执行文件绝对路径；留空使用 PATH 中的 sqlite3。</summary>
+    public string Sqlite3Path
+    {
+        get => _sqlite3Path;
+        set { _sqlite3Path = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>远程 SQLite 所在 SSH 服务器索引；0=未选择。</summary>
+    public int RemoteServerIndex
+    {
+        get => _remoteServerIndex;
+        set { _remoteServerIndex = value; OnPropertyChanged(); }
+    }
+
+    /// <summary>SQL Server 命名实例名（仅 type=sqlserver 使用；留空 = 默认实例）。</summary>
+    public string InstanceName
+    {
+        get => _instanceName;
+        set { _instanceName = value; OnPropertyChanged(); }
     }
 
     public string Username
@@ -311,9 +399,13 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
 
     // —— TLS（MySQL/PostgreSQL；Redis 不适用）——
 
-    public bool SupportsSsl => TypeIndex != 1;
+    public bool SupportsSsl => TypeIndex is not (1 or 3); // Redis 与 SQLite 无 TLS 配置
 
     public bool IsMySql => TypeIndex == 0;
+
+    public bool IsSqlite => TypeIndex == 3;
+
+    public bool IsSqlServer => TypeIndex == 4;
 
     public int SslModeIndex
     {
@@ -351,6 +443,13 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
     public ICommand TestConnectionCommand { get; }
 
     private int ResolveTunnelIndex(string? serverId)
+    {
+        if (string.IsNullOrEmpty(serverId)) return 0;
+        var index = Array.FindIndex(_servers, s => s.Id == serverId);
+        return index < 0 ? 0 : index + 1;
+    }
+
+    private int ResolveRemoteServerIndex(string? serverId)
     {
         if (string.IsNullOrEmpty(serverId)) return 0;
         var index = Array.FindIndex(_servers, s => s.Id == serverId);
@@ -404,13 +503,7 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             ds.Password = _editWindow.GetPassword();
             if (string.IsNullOrEmpty(ds.Password)) ds.Password = _editingDs?.Password;
 
-            var securityOptions = new LitSSHmcp.Core.Services.Security.SecurityOptionsProvider();
-            var knownHosts = new LitSSHmcp.Core.Services.SSH.FileSshKnownHostsStore();
-            var targetLimiter = new LitSSHmcp.Core.Services.Security.TargetLimiter(securityOptions, ConfigPaths.TargetStateDir);
-            var mysql = new MySqlConnectionProvider(_configService, knownHosts, securityOptions, targetLimiter);
-            var postgres = new PostgresConnectionProvider(_configService, knownHosts, securityOptions, targetLimiter);
-            var redis = new RedisConnectionProvider(_configService, knownHosts, securityOptions, targetLimiter);
-            var registry = new DatasourceDriverRegistry(new IDatasourceDriver[] { new MySqlDriver(mysql), new PostgresDriver(postgres), new RedisDriver(redis) });
+            var registry = AppServiceFactory.CreateDriverRegistry(_configService);
             var driver = registry.Get(ds.Type);
             if (driver == null)
             {
@@ -420,7 +513,8 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
 
             var result = await driver.TestAsync(ds);
             StatusMessage = result.Success
-                ? $"连接成功 ({result.DurationMs:F0}ms) {result.Version}"
+                ? $"连接成功 ({result.DurationMs:F0}ms) {result.Version}" +
+                  (result.AccessMode == "ssh" ? $" · {result.Message}" : string.Empty)
                 : $"连接失败: {result.Error}";
         }
         catch (Exception ex)
@@ -439,9 +533,60 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             return;
         try
         {
-            if (string.IsNullOrWhiteSpace(Name) || string.IsNullOrWhiteSpace(Host))
+            if (string.IsNullOrWhiteSpace(Name))
             {
-                StatusMessage = "名称和主机地址不能为空";
+                StatusMessage = "名称不能为空";
+                return;
+            }
+            if (TypeIndex == 3)
+            {
+                if (IsSqliteRemote)
+                {
+                    var remoteError = RemoteSqliteExecutor.ValidateRemotePath(RemotePath);
+                    if (remoteError is not null)
+                    {
+                        StatusMessage = remoteError;
+                        return;
+                    }
+                    if (RemoteServerIndex <= 0 || RemoteServerIndex - 1 >= _servers.Length)
+                    {
+                        StatusMessage = "请选择远程 SQLite 所在的 SSH 服务器。";
+                        return;
+                    }
+                    var exeError = RemoteSqliteExecutor.ValidateSqlite3Path(Sqlite3Path);
+                    if (exeError is not null)
+                    {
+                        StatusMessage = exeError;
+                        return;
+                    }
+                }
+                else
+                {
+                    var fileError = SqliteConnectionProvider.ValidateFilePath(FilePath);
+                    if (fileError is not null)
+                    {
+                        StatusMessage = fileError;
+                        return;
+                    }
+                }
+            }
+            else if (TypeIndex == 4)
+            {
+                var instanceError = SqlServerConnectionProvider.ValidateInstanceName(InstanceName);
+                if (instanceError is not null)
+                {
+                    StatusMessage = instanceError;
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(Host))
+                {
+                    StatusMessage = "主机地址不能为空";
+                    return;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(Host))
+            {
+                StatusMessage = "主机地址不能为空";
                 return;
             }
 
@@ -533,10 +678,15 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             .Where(t => !string.IsNullOrEmpty(t))
             .ToArray();
 
-        var port = int.TryParse(PortText, out var p) ? p : (TypeIndex == 1 ? 6379 : 3306);
+        var port = int.TryParse(PortText, out var p) ? p : (TypeIndex switch { 1 => 6379, 2 => 5432, 3 => 0, 4 => 1433, _ => 3306 });
+        var isSqlite = TypeIndex == 3;
+        var isSqliteRemote = isSqlite && IsSqliteRemote;
         string? tunnelServerId = null;
         if (AccessModeIndex == 1 && TunnelServerIndex > 0 && TunnelServerIndex - 1 < _servers.Length)
             tunnelServerId = _servers[TunnelServerIndex - 1].Id;
+        var remoteServerId = isSqliteRemote && RemoteServerIndex > 0 && RemoteServerIndex - 1 < _servers.Length
+            ? _servers[RemoteServerIndex - 1].Id
+            : null;
 
         var runtimeKind = RuntimeKindIndex switch
         {
@@ -550,13 +700,24 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
         {
             Id = _editingDs?.Id ?? Guid.NewGuid().ToString("N"),
             Name = Name,
-            Type = TypeIndex switch { 1 => "redis", 2 => "postgres", _ => "mysql" },
-            Host = Host,
+            Type = TypeIndex switch { 1 => "redis", 2 => "postgres", 3 => "sqlite", 4 => "sqlserver", _ => "mysql" },
+            Host = isSqlite ? string.Empty : Host,
             Port = port,
-            Username = Username,
+            Username = isSqlite ? string.Empty : Username,
+            FilePath = isSqlite && !isSqliteRemote
+                ? (string.IsNullOrWhiteSpace(FilePath) ? null : FilePath.Trim())
+                : null,
+            SqliteLocation = isSqlite
+                ? (isSqliteRemote ? SqliteLocation.RemoteSsh : SqliteLocation.LocalFile)
+                : SqliteLocation.LocalFile,
+            RemoteServerId = remoteServerId,
+            RemotePath = isSqliteRemote && !string.IsNullOrWhiteSpace(RemotePath) ? RemotePath.Trim() : null,
+            RemoteSqlite3Path = isSqliteRemote ? Normalize(Sqlite3Path) : null,
+            InstanceName = TypeIndex == 4 && !string.IsNullOrWhiteSpace(InstanceName) ? InstanceName.Trim() : null,
             DefaultDatabase = string.IsNullOrWhiteSpace(DefaultDatabase) ? null : DefaultDatabase,
-            AccessMode = AccessModeIndex == 1 ? AccessMode.SshTunnel : AccessMode.Direct,
-            TunnelServerId = tunnelServerId,
+            // SQLite 文件不走 SSH 端口转发；远程模式由 sqlite3 CLI 直接读取。
+            AccessMode = isSqlite ? AccessMode.Direct : AccessModeIndex == 1 ? AccessMode.SshTunnel : AccessMode.Direct,
+            TunnelServerId = isSqlite ? null : tunnelServerId,
             Group = string.IsNullOrWhiteSpace(Group) ? null : Group.Trim(),
             Description = Description,
             Tags = tags,
@@ -576,7 +737,8 @@ public class DatasourceEditViewModel : INotifyPropertyChanged
             RuntimeComposeService = runtimeKind == RuntimeEnvironmentKind.DockerApplication
                 ? Normalize(RuntimeComposeService)
                 : null,
-            ReadOnly = ReadOnlyMode,
+            // 远程 SQLite 第一期强制只读，即使界面复选框被取消也不能保存为可写。
+            ReadOnly = isSqliteRemote || ReadOnlyMode,
             UsePooling = UsePooling,
             MaxRows = int.TryParse(MaxRowsText?.Trim(), out var maxRows) && maxRows > 0 ? maxRows : null,
             TimeoutSeconds = int.TryParse(TimeoutText?.Trim(), out var timeout) && timeout > 0 ? timeout : null,

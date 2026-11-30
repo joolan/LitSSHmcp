@@ -15,7 +15,7 @@ namespace LitSSHmcp.McpServer.Tests;
 /// </summary>
 public class ToolCatalogConsistencyTests
 {
-    private const int ExpectedToolCount = 42;
+    private const int ExpectedToolCount = 44;
 
     [Fact]
     public async Task Registered_tools_match_docs_and_usage_guide()
@@ -52,7 +52,9 @@ public class ToolCatalogConsistencyTests
                 $"{kv.Key} 描述过长({kv.Value.Length} 字符)：请把细节移到 docs/TOOLS.md 或 mcp_usage_guide"));
 
         var total = registered.Values.Sum(d => d.Length);
-        Assert.True(total <= 3300, $"工具描述总长 {total} 字符，超过预算 3300");
+        // 预算随工具数线性增长：原 3300/42 ≈ 78.6 字符/工具，取 78 保持同等收紧程度。
+        var budget = registered.Count * 78;
+        Assert.True(total <= budget, $"工具描述总长 {total} 字符，超过预算 {budget}（{registered.Count} 个工具 × 78）");
     }
 
     private static Dictionary<string, string> GetRegisteredTools()

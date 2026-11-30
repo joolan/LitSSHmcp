@@ -127,11 +127,14 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         GenerateCountCommand = new RelayCommand(_ => GenerateObjectSql("count"), _ => IsSqlDb && SelectedTable is not null && !Busy);
         GenerateCallCommand = new RelayCommand(_ => GenerateObjectSql("call"), _ => IsSqlDb && SelectedTable is not null && !Busy);
         SelectResultTabCommand = new RelayCommand(p => { if (p is ResultSetRef t) SelectResultTab(t); });
-        RefreshObjectsCommand = new RelayCommand(_ => _ = _objects.LoadSchemaAsync(), _ => IsSqlDb && !Busy);
+        RefreshObjectsCommand = new RelayCommand(_ => _ = _objects.LoadSchemaAsync(forceRefresh: true), _ => IsSqlDb && !Busy);
         ClearMessagesCommand = new RelayCommand(_ => { Messages.Clear(); RebuildResultTabs(); OnPropertyChanged(nameof(HasMessages)); });
         OpenSqlFileCommand = new RelayCommand(_ => OpenSqlFile());
         SaveSqlFileCommand = new RelayCommand(_ => SaveSqlFile());
         GenerateDdlCommand = new RelayCommand(_ => GenerateDdl(), _ => IsSqlDb && SelectedTable is not null && Columns.Count > 0 && !Busy);
+        ViewDefinitionCommand = new RelayCommand(
+            _ => { if (SelectedNode is { } node) ObjectDefinitionRequested?.Invoke(node); },
+            _ => !Busy && SelectedNode?.Kind is (DbTreeNodeKind.View or DbTreeNodeKind.Procedure));
         ClosePlanCommand = new RelayCommand(_ => { PlanText = string.Empty; PlanNodes.Clear(); OnPropertyChanged(nameof(HasPlanTree)); RebuildResultTabs(); });
 
         _tabSeq = 1;
@@ -388,8 +391,8 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     /// <summary>当前数据源是否为 SQL（MySQL / PostgreSQL）。</summary>
     public bool IsSqlDb => SelectedDatasource is not null && !IsRedisDb;
 
-    /// <summary>P1 数据源 AI 只支持 MySQL / PostgreSQL。</summary>
-    public bool SupportsDatasourceAi => SelectedDatasource?.Type.ToLowerInvariant() is "mysql" or "postgres";
+    /// <summary>数据源 AI 支持 MySQL / PostgreSQL / SQLite / SQL Server（SQLite 仅本机文件、各库 AI 均强制只读）。</summary>
+    public bool SupportsDatasourceAi => SelectedDatasource?.Type.ToLowerInvariant() is "mysql" or "postgres" or "sqlite" or "sqlserver";
 
     /// <summary>Redis 键扫描的 MATCH 模式。</summary>
     public string KeyPattern
@@ -608,7 +611,9 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             {
                 if (ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase) ||
                     ds.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
-                    ds.Type.Equals("redis", StringComparison.OrdinalIgnoreCase))
+                    ds.Type.Equals("redis", StringComparison.OrdinalIgnoreCase) ||
+                    ds.Type.Equals("sqlite", StringComparison.OrdinalIgnoreCase) ||
+                    ds.Type.Equals("sqlserver", StringComparison.OrdinalIgnoreCase))
                     Datasources.Add(ds);
             }
 
@@ -684,7 +689,11 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     }
 
     /// <summary>对象节点被选中：同步“表/视图”到 SelectedTable（供预览/生成 SQL）。</summary>
-    public void OnTreeNodeSelected(DbTreeNode? node) => _objects.OnTreeNodeSelected(node);
+    public void OnTreeNodeSelected(DbTreeNode? node)
+    {
+        SelectedNode = node;
+        _objects.OnTreeNodeSelected(node);
+    }
 
     /// <summary>展开对象节点时懒加载其列/索引/外键子节点。</summary>
     public Task LoadNodeChildrenAsync(DbTreeNode node) => _objects.LoadNodeChildrenAsync(node);
@@ -723,17 +732,12 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             "insert" when Columns.Count > 0 =>
                 $"INSERT INTO {name} ({string.Join(", ", Columns.Select(c => QuoteIdent(ds, c.Name)))}) " +
                 $"VALUES ({ParamPlaceholders(ds, Columns.Count)})",
-            _ => $"SELECT * FROM {name} LIMIT {PageSize}"
+            _ => SqlDialect.SampleSql(ds.Type, $"SELECT * FROM {name}", PageSize)
         };
     }
 
     private static string QuoteObject(DataSourceConfig ds, DbTableInfo table)
-    {
-        if (ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase))
-            return "`" + table.Name.Replace("`", "``") + "`";
-        var schema = string.IsNullOrEmpty(table.Schema) ? "public" : table.Schema;
-        return "\"" + schema.Replace("\"", "\"\"") + "\".\"" + table.Name.Replace("\"", "\"\"") + "\"";
-    }
+        => SqlDialect.QuoteObject(ds.Type, table.Schema, table.Name);
 
     public string QuoteIdentifier(string ident) =>
         SelectedDatasource is { } ds ? QuoteIdent(ds, ident) : ident;
@@ -742,14 +746,10 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         SelectedDatasource is { } ds ? QuoteObject(ds, table) : table.Name;
 
     private static string QuoteIdent(DataSourceConfig ds, string ident)
-        => ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase)
-            ? "`" + ident.Replace("`", "``") + "`"
-            : "\"" + ident.Replace("\"", "\"\"") + "\"";
+        => SqlDialect.QuoteIdentifier(ds.Type, ident);
 
     private static string ParamPlaceholders(DataSourceConfig ds, int count)
-        => ds.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase)
-            ? string.Join(", ", Enumerable.Range(1, count).Select(i => "$" + i))
-            : string.Join(", ", Enumerable.Range(0, count).Select(_ => "?"));
+        => SqlDialect.ParamPlaceholders(ds.Type, count);
 
     /// <summary>切换结果区子标签（结果集 / 消息 / 计划）。</summary>
     private void SelectResultTab(ResultSetRef? tab)
@@ -1228,7 +1228,8 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         StatusMessage = "执行写入…";
         try
         {
-            var result = await driver.ExecuteAsync(Effective(ds, SelectedDatabase), sql);
+            // 显式写入模式：关闭强制只读意图。数据源自身 ReadOnly / SQL 闸门 / 预览确认 / 审计仍在。
+            var result = await driver.ExecuteAsync(Effective(ds, SelectedDatabase, forceReadOnly: false), sql);
             Results = null;
             TotalRows = null;
             OnPropertyChanged(nameof(PageLabel));
@@ -1327,7 +1328,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             DatabaseName = SelectedDatabase,
             OperationLabel = "SQL 写操作"
         };
-        if (!TryBuildPreview(sql, out var countSql, out var sampleSql))
+        if (!TryBuildPreview(sql, out var countSql, out var sampleSql, ds.Type))
         {
             info.Note = "该语句不支持影响行数预览，请仔细核对后再执行。";
             return info;
@@ -1353,7 +1354,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     }
 
     /// <summary>把 UPDATE/DELETE 语句转换成预览 SELECT（count + 样本）；解析失败返回 false。</summary>
-    public static bool TryBuildPreview(string sql, out string? countSql, out string? sampleSql)
+    public static bool TryBuildPreview(string sql, out string? countSql, out string? sampleSql, string? type = null)
     {
         countSql = null;
         sampleSql = null;
@@ -1388,7 +1389,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             return false;
 
         countSql = $"SELECT COUNT(*) AS cnt FROM {table} {where}";
-        sampleSql = $"SELECT * FROM {table} {where} LIMIT 100";
+        sampleSql = SqlDialect.SampleSql(type, $"SELECT * FROM {table} {where}", 100);
         return true;
     }
 
@@ -1474,10 +1475,17 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     {
         if (string.IsNullOrWhiteSpace(_pageBaseSql))
             return;
-        var sql = $"{_pageBaseSql} LIMIT {PageSize} OFFSET {(long)_pageIndex * PageSize}";
+
+        var offset = (long)_pageIndex * PageSize;
+
+        // 第一页统一用 TOP；只有翻到后续页才需要知道 SQL Server 是否支持 OFFSET…FETCH。
+        var legacySqlServer = offset > 0 && await UsesLegacySqlServerPagingAsync(ds);
+        var sql = SqlDialect.PagingSql(ds.Type, _pageBaseSql, PageSize, offset, supportsOffsetFetch: !legacySqlServer);
         if (_pageUpdatesEditor)
             SqlText = sql;
-        await RunQueryAsync(ds, sql);
+
+        // 旧版 SQL Server 没有 OFFSET，用 TOP(offset+pageSize) 取回后由客户端跳过前 offset 行。
+        await RunQueryAsync(ds, sql, legacySqlServer ? offset : 0);
     }
 
     private async Task ChangePageAsync(int delta)
@@ -1494,7 +1502,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         await RunPagedQueryAsync(ds);
     }
 
-    private async Task RunQueryAsync(DataSourceConfig ds, string sql)
+    private async Task RunQueryAsync(DataSourceConfig ds, string sql, long skipRows = 0)
     {
         var driver = _registry.Get(ds.Type);
         if (driver is null) { StatusMessage = $"不支持的类型: {ds.Type}"; return; }
@@ -1513,6 +1521,8 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         try
         {
             var maxRows = Math.Max(PageSize, 1000);
+            if (skipRows > 0)
+                maxRows = (int)Math.Min(int.MaxValue, Math.Max(maxRows, skipRows + PageSize));
             var sets = await driver.QueryMultiAsync(EffectiveFor(ds), sql, maxRows, cts.Token);
             var failure = sets.FirstOrDefault(s => !s.Success);
             if (failure is not null)
@@ -1523,6 +1533,9 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
                 RebuildResultTabs();
                 return;
             }
+
+            if (skipRows > 0)
+                TrimLeadingRows(sets, skipRows);
 
             ResultSetTabs.Clear();
             for (var i = 0; i < sets.Count; i++)
@@ -1695,6 +1708,10 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
                 }
             }
 
+            // SQL Server：SHOWPLAN_XML 计划树（实现拆至 partial 文件守行数预算）。
+            if (SqlDialect.IsSqlServer(ds.Type) && await TryExplainSqlServerAsync(eff, sql, driver, cts.Token))
+                return;
+
             var result = await driver.ExplainAsync(eff, sql, cts.Token);
             if (!result.Success)
             {
@@ -1813,34 +1830,8 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
 
     // ---------- 工具 ----------
 
-    internal static DataSourceConfig Effective(DataSourceConfig ds, string? database)
-    {
-        if (string.IsNullOrWhiteSpace(database) || string.Equals(ds.DefaultDatabase, database, StringComparison.Ordinal))
-            return ds;
-
-        return new DataSourceConfig
-        {
-            Id = ds.Id,
-            Name = ds.Name,
-            Type = ds.Type,
-            Host = ds.Host,
-            Port = ds.Port,
-            Username = ds.Username,
-            Password = ds.Password,
-            DefaultDatabase = database,
-            AccessMode = ds.AccessMode,
-            TunnelServerId = ds.TunnelServerId,
-            Description = ds.Description,
-            MaxRows = ds.MaxRows,
-            TimeoutSeconds = ds.TimeoutSeconds,
-            ReadOnly = ds.ReadOnly,
-            WriteApproval = ds.WriteApproval,
-            UsePooling = ds.UsePooling,
-            SslMode = ds.SslMode,
-            AllowPublicKeyRetrieval = ds.AllowPublicKeyRetrieval,
-            SslCaFile = ds.SslCaFile
-        };
-    }
+    internal static DataSourceConfig Effective(DataSourceConfig ds, string? database, bool forceReadOnly = true)
+        => DatasourceEffective.Build(ds, database, forceReadOnly);
 
     private bool CanPage(int delta)
     {
@@ -1887,6 +1878,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         (GenerateInsertCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (GenerateCountCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (GenerateDdlCommand as RelayCommand)?.RaiseCanExecuteChanged();
+        (ViewDefinitionCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (GenerateCallCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (PreviewCommand as RelayCommand)?.RaiseCanExecuteChanged();
         (NextPageCommand as RelayCommand)?.RaiseCanExecuteChanged();

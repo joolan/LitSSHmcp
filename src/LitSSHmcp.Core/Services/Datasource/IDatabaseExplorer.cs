@@ -69,7 +69,7 @@ public class DbIndexInfo
 }
 
 /// <summary>
-/// 可选能力：更丰富的对象浏览（视图 / 存储过程 / 索引）。由 MySQL / PostgreSQL 驱动实现，
+/// 可选能力：更丰富的对象浏览（视图 / 存储过程 / 索引）。由 MySQL / PostgreSQL / SQL Server / SQLite 驱动实现，
 /// 不影响 <see cref="IDatabaseExplorer"/> 的既有实现。
 /// </summary>
 public interface ISchemaObjectExplorer
@@ -80,8 +80,39 @@ public interface ISchemaObjectExplorer
     Task<IReadOnlyList<DbForeignKeyInfo>> ListForeignKeysAsync(DataSourceConfig ds, string database, string table, string? schema = null, CancellationToken ct = default);
 }
 
+/// <summary>可查看定义（DDL）的对象类型。</summary>
+public enum DbObjectDefinitionKind
+{
+    View,
+    Procedure
+}
+
 /// <summary>
-/// 可选能力：为"数据库工作台"提供对象浏览（库/表/列）。MySQL / PostgreSQL 驱动实现；
+/// 可选能力：清空远程 SQLite 的短 TTL 元数据缓存。
+/// 工作台点击「刷新对象」时调用；普通选表/展开表复用缓存，减少 SSH 目标限流压力。
+/// </summary>
+public interface IRemoteSqliteMetadataCache
+{
+    void InvalidateMetadata(DataSourceConfig ds);
+}
+
+/// <summary>
+/// 可选能力：读取视图 / 存储过程的定义（DDL），供工作台「查看定义」使用。
+/// 返回 null 表示对象不存在、被加密或无权限读取；实现可抛出异常，由调用方转成提示。
+/// </summary>
+public interface ISchemaObjectDefinitionProvider
+{
+    Task<string?> GetObjectDefinitionAsync(
+        DataSourceConfig ds,
+        string database,
+        DbObjectDefinitionKind kind,
+        string schema,
+        string name,
+        CancellationToken ct = default);
+}
+
+/// <summary>
+/// 可选能力：为"数据库工作台"提供对象浏览（库/表/列）。MySQL / PostgreSQL / SQL Server / SQLite 驱动实现；
 /// 不影响 <see cref="IDatasourceDriver"/>，Redis 等其它类型自然不具备。
 /// </summary>
 public interface IDatabaseExplorer

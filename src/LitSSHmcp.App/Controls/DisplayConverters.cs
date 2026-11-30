@@ -28,6 +28,8 @@ public sealed class DatasourceTypeConverter : IValueConverter
             "mysql" => "MySQL",
             "redis" => "Redis",
             "postgres" or "postgresql" => "PostgreSQL",
+            "sqlite" => "SQLite",
+            "sqlserver" or "sql server" => "SQL Server",
             var text when !string.IsNullOrWhiteSpace(text) => value!,
             _ => "—"
         };

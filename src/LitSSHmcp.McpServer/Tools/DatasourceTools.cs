@@ -43,10 +43,15 @@ public class DatasourceTools
 
         var items = config.DataSources
             .Where(ds => McpAuthorizationFilter.IsTargetVisibleForCaller(policy, AssetNode.Ds(ds.Id)))
+            .Where(ds => ds.SqliteLocation != SqliteLocation.RemoteSsh ||
+                         (!string.IsNullOrWhiteSpace(ds.RemoteServerId) && visibleServerIds.Contains(ds.RemoteServerId)))
             .Select(ds =>
             {
                 var tunnelVisible = !string.IsNullOrWhiteSpace(ds.TunnelServerId)
                     && visibleServerIds.Contains(ds.TunnelServerId);
+                var remoteVisible = ds.SqliteLocation == SqliteLocation.RemoteSsh
+                    && !string.IsNullOrWhiteSpace(ds.RemoteServerId)
+                    && visibleServerIds.Contains(ds.RemoteServerId);
                 return new DatasourceSummaryDto
                 {
                     Id = ds.Id,
@@ -56,9 +61,14 @@ public class DatasourceTools
                     Port = ds.Port,
                     Username = ds.Username,
                     DefaultDatabase = ds.DefaultDatabase,
-                    AccessMode = ds.AccessMode.ToString(),
+                    AccessMode = ds.SqliteLocation == SqliteLocation.RemoteSsh ? "ssh" : ds.AccessMode.ToString(),
                     TunnelServerId = tunnelVisible ? ds.TunnelServerId : null,
                     TunnelServer = tunnelVisible ? ResolveTunnelServerName(config, ds) : null,
+                    SqliteLocation = ds.Type.Equals("sqlite", StringComparison.OrdinalIgnoreCase)
+                        ? ds.SqliteLocation.ToString() : null,
+                    RemoteServerId = remoteVisible ? ds.RemoteServerId : null,
+                    RemoteServer = remoteVisible ? ResolveRemoteServerName(config, ds.RemoteServerId) : null,
+                    RemotePath = remoteVisible ? ds.RemotePath : null,
                     Description = ds.Description,
                     Tags = ds.Tags,
                     AccessibleFromSshServers = config.Relations
@@ -88,7 +98,7 @@ public class DatasourceTools
     }
 
     [McpServerTool(Name = "datasource_test_connection", UseStructuredContent = true, OutputSchemaType = typeof(TestConnectionResultDto), ReadOnly = true, Idempotent = true, OpenWorld = true)]
-    [Description("测试数据源(MySQL/PostgreSQL/Redis)连通性，自动直连或建SSH隧道，返回 AccessMode/ViaTunnelServer。测SSH通信用 ssh_test_connection")]
+    [Description("测试数据源连通性（MySQL/PostgreSQL/SQL Server/Redis/SQLite；自动直连/隧道/远程只读）。测SSH用 ssh_test_connection")]
     public async Task<TestConnectionResultDto> GetDatasourceStatus(
         [Description("数据源 ID/名称")] string datasourceId,
         CancellationToken cancellationToken = default)
@@ -142,6 +152,13 @@ public class DatasourceTools
         if (edge == null) return string.Empty;
 
         var serverId = edge.From[AssetNode.SshPrefix.Length..];
+        return config.Servers.FirstOrDefault(s => s.Id == serverId)?.Name ?? serverId;
+    }
+
+    private static string? ResolveRemoteServerName(AppConfig config, string? serverId)
+    {
+        if (string.IsNullOrWhiteSpace(serverId))
+            return null;
         return config.Servers.FirstOrDefault(s => s.Id == serverId)?.Name ?? serverId;
     }
 

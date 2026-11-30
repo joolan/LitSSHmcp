@@ -381,6 +381,7 @@
                                     <MenuItem Header="刷新对象" Command="{Binding RefreshObjectsCommand}"/>
                                     <Separator/>
                                     <MenuItem Header="预览选中表" Command="{Binding PreviewCommand}"/>
+                                    <MenuItem Header="查看定义 (DDL)" Command="{Binding ViewDefinitionCommand}"/>
                                     <Separator/>
                                     <MenuItem Header="生成 SELECT" Command="{Binding GenerateSelectCommand}"/>
                                     <MenuItem Header="生成 INSERT" Command="{Binding GenerateInsertCommand}"/>

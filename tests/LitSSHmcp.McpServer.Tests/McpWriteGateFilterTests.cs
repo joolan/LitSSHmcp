@@ -100,6 +100,8 @@ public class McpWriteGateFilterTests : IDisposable
         Assert.True(McpWriteGateFilter.IsReadCall("mysql_execute", Args(("sql", "SELECT 1")), sqlFilter));
         Assert.False(McpWriteGateFilter.IsReadCall("mysql_execute", Args(("sql", "UPDATE t SET a=1")), sqlFilter));
         Assert.False(McpWriteGateFilter.IsReadCall("postgres_execute", Args(("sql", "DELETE FROM t")), sqlFilter));
+        Assert.True(McpWriteGateFilter.IsReadCall("sql_execute", Args(("sql", "SELECT 1")), sqlFilter));
+        Assert.False(McpWriteGateFilter.IsReadCall("sql_execute", Args(("sql", "UPDATE t SET a=1")), sqlFilter));
         // 过滤器缺失时保守判写
         Assert.False(McpWriteGateFilter.IsReadCall("mysql_execute", Args(("sql", "SELECT 1")), null));
     }

@@ -37,9 +37,10 @@ AI 的典型排查链路：
 2. 不确定 ID 时先用 `topology_query(action="search")`（名称/主机/端口/标签）找到精确资产，再用 `topology_query(action="dependencies", assetId="app:order-service")` 获取上下游依赖
 3. 需要链路/影响面时用 `topology_query(action="path")`（应用→数据源/服务器）、`topology_query(action="impact")`（机器/数据库变更影响谁）、`topology_query(action="explain")`（来源/证据）
 4. SSH 侧：`ssh_execute_command` 查看 java 进程、端口、应用日志中的数据库连接异常
-5. 数据库侧：`mysql_query(action="diagnostics")` 看连接数 / 慢查询 / 锁等待 / 复制状态，`mysql_query(action="query")` 查 `SHOW FULL PROCESSLIST` 与慢日志，`mysql_query(action="explain")` 分析问题 SQL；涉及缓存时用 `redis_diagnostics` 看内存 / 命中率 / 慢日志、`redis_read` 查具体 key
-6. 跨机关联：应用日志里的数据库 IP 与 `datasource_list` 返回的 `host/port` 对应，即可确认是哪个数据源（MySQL 3306 / Redis 6379 皆可匹配）
-7. 拓扑过期时用 `topology_discover` 重新采集发现证据与配置建议（扫描 java / 通用服务进程、监听端口、ESTAB 连接、配置文件 JDBC / Redis / RabbitMQ / Kafka / Nginx、docker 容器、MySQL processlist）；发现做了**节流**（同时只跑一个）；未登记的资产/端点会进入发现报告、配置建议和配置体检，**不会生成主图待确认节点**。URL 入口不明确时先用 `topology_query(action="resolve_url", url=...)` 解析落地应用与服务器。
+5. 数据库侧：优先 `sql_query(action="diagnostics")` 看连接数 / 慢查询 / 锁等待 / 复制状态（MySQL / PostgreSQL 旧别名 `mysql_query` / `postgres_query` 仍可用），`sql_query(action="query")` 查活动会话与慢日志，`sql_query(action="explain")` 分析问题 SQL；涉及缓存时用 `redis_diagnostics` 看内存 / 命中率 / 慢日志、`redis_read` 查具体 key
+6. 跨机关联：应用日志里的数据库 IP 与 `datasource_list` 返回的 `host/port` 对应，即可确认是哪个数据源（MySQL 3306 / PostgreSQL 5432 / SQL Server 1433 / Redis 6379 皆可匹配）
+7. SQL Server 使用通用 `sql_query`（查询 / 执行计划 / DMV 诊断）与 `sql_execute`（写）；SQLite 使用 `sql_query`（本机文件或远程 SSH 文件，远程第一期只读），MCP 写不开放，需要修改本机文件时请在桌面工作台显式开启写入模式
+8. 拓扑过期时用 `topology_discover` 重新采集发现证据与配置建议（扫描 java / 通用服务进程、监听端口、ESTAB 连接、配置文件 JDBC / Redis / RabbitMQ / Kafka / Nginx、docker 容器、MySQL processlist）；发现做了**节流**（同时只跑一个）；未登记的资产/端点会进入发现报告、配置建议和配置体检，**不会生成主图待确认节点**。URL 入口不明确时先用 `topology_query(action="resolve_url", url=...)` 解析落地应用与服务器。
 
 ### 授权确认弹窗
 

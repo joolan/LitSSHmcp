@@ -98,7 +98,16 @@
                 <CheckBox x:Name="EncryptBox" Content="加密备份（推荐）" Margin="0,0,0,6"/>
                 <TextBlock Text="备份密码（留空保持原密码；新计划必须设置）" FontSize="{DynamicResource AppFontSizeCaption}" Margin="0,0,0,4"/>
                 <PasswordBox x:Name="BackupPasswordBox" Height="34" Padding="8,4" PasswordChar="●" Margin="0,0,0,4"/>
-                <TextBlock Text="备份密码丢失后无法恢复。配置中的部分密钥使用 DPAPI 本地用户加密，迁移到其他电脑后需要重新填写。" Foreground="{DynamicResource AppTextTertiaryBrush}" FontSize="{DynamicResource AppFontSizeMicro}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                <Border Background="{DynamicResource AppWarningSubtleBrush}" BorderBrush="{DynamicResource AppWarningBrush}"
+                        BorderThickness="1" CornerRadius="{DynamicResource AppRadiusS}" Padding="10,8" Margin="0,4,0,10">
+                    <DockPanel>
+                        <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Warning24" FontSize="16" Margin="0,1,8,0"
+                                       VerticalAlignment="Top" Foreground="{DynamicResource AppWarningBrush}"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="{DynamicResource AppFontSizeMicro}"
+                                   Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                   Text="注意：备份中的部分密码 / 密钥使用 Windows DPAPI 按「当前电脑 + 当前 Windows 用户」加密，只能在本机原用户环境解密。换到其他电脑、改用其他 Windows 用户，或本机重装系统 / 重建用户后，这些密码将无法解密，恢复后需要重新填写，不能直接使用；备份密码丢失也无法恢复，请另行妥善保管。"/>
+                    </DockPanel>
+                </Border>
                 <CheckBox x:Name="UploadOssBox" Content="本地备份完成后上传阿里云 OSS" Margin="0,0,0,6"/>
                 <ui:TextBox x:Name="OssPrefixBox" PlaceholderText="OSS 路径前缀（留空使用全局配置）" Margin="0,0,0,10"/>
 

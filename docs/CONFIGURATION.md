@@ -64,6 +64,37 @@
       "maxRows": 500,
       "timeoutSeconds": 30,
       "writeApproval": "Always"
+    },
+    {
+      "id": "sqlserver-erp-01",
+      "name": "ERP 库",
+      "type": "sqlserver",
+      "host": "192.0.2.12",
+      "port": 1433,
+      "instanceName": "",
+      "username": "erp_app",
+      "password": "your-sqlserver-password",
+      "defaultDatabase": "erp",
+      "accessMode": "direct",
+      "sslMode": "Required"
+    },
+    {
+      "id": "sqlite-local-01",
+      "name": "本地分析库",
+      "type": "sqlite",
+      "sqliteLocation": "LocalFile",
+      "filePath": "C:\\data\\sample.db",
+      "readOnly": true
+    },
+    {
+      "id": "sqlite-remote-01",
+      "name": "远程分析库",
+      "type": "sqlite",
+      "sqliteLocation": "RemoteSsh",
+      "remoteServerId": "my-server",
+      "remotePath": "/var/lib/app/app.db",
+      "remoteSqlite3Path": "/home/joolan/opt/sqlite-3.54.1/bin/sqlite3",
+      "readOnly": true
     }
   ],
   "applications": [
@@ -77,7 +108,7 @@
     { "from": "ssh:my-server", "to": "ds:mysql-order-01", "type": "canAccess" }
   ],
   "tools": {
-    "enabledGroups": ["ssh", "command", "datasource", "mysql", "postgres", "redis", "docker", "service", "log", "java", "topology", "app", "guide"]
+    "enabledGroups": ["ssh", "command", "fileTransfer", "datasource", "mysql", "postgres", "redis", "docker", "service", "log", "java", "topology", "app", "jobs", "guide"]
   },
   "security": {
     "enabled": true,
@@ -246,3 +277,38 @@
 - `rateLimitCount` / `rateLimitWindowSeconds`：同一路由+渠道的限频；0=不限。
 - `dedupeSeconds`：相同 `DedupeKey` 时间窗内去重；0=不去重。
 - 渠道 `secret` 会按当前 Windows 用户 DPAPI 加密。
+
+## 数据源类型说明
+
+`dataSources[].type` 支持五种，字段因类型而异：
+
+| 类型 | 端口默认 | 特有字段 | 认证 | 说明 |
+|---|---|---|---|---|
+| `mysql` | 3306 | — | 用户名/密码 | 完整读写、执行计划、诊断 |
+| `postgres` | 5432 | — | 用户名/密码 | 完整读写、执行计划、诊断 |
+| `redis` | 6379 | — | 密码（可选 ACL 用户名） | 命令模型，不走 SQL 闸门 |
+| `sqlite` | 0 | `sqliteLocation`=`LocalFile`/`RemoteSsh`；本机填 `filePath`，远程填 `remoteServerId`+`remotePath`，可选 `remoteSqlite3Path` | 无（远程使用 SSH 账号） | 本机文件或远程 SSH 文件；默认只读；远程第一期只读，需服务器 `sqlite3` 3.33+；`remoteSqlite3Path` 留空使用 PATH |
+| `sqlserver` | 1433 | `instanceName`（命名实例，留空=默认实例） | **仅 SQL 账号**（用户名/密码，不做 Windows 集成认证） | 完整读写、SHOWPLAN_XML 执行计划、DMV 诊断 |
+
+**远程 SQLite（第一期只读）**：
+
+- `sqliteLocation` 省略时按 `LocalFile` 处理，兼容旧配置。
+- `RemoteSsh` 时 `remoteServerId` 指向 `servers[].id`，`remotePath` 必须是绝对 POSIX 路径（如 `/var/lib/app/app.db`），扩展名限 `.db/.sqlite/.sqlite3`。
+- 远程通过 SSH 在目标机执行 `sqlite3`，不下载整库；要求目标机已安装 **sqlite3 3.33+**（`-json` 输出）。不支持 Windows 远程 `sqlite3.exe`。
+- `remoteSqlite3Path` 可选：多版本环境可指定独立安装的高版本绝对路径（如 `/home/joolan/opt/sqlite-3.54.1/bin/sqlite3`）；留空时使用远端 `PATH` 中的 `sqlite3`。路径必须是绝对路径，不能包含 `..` 或换行。
+- 只读保护：URI `file:...?mode=ro` + `PRAGMA query_only=ON`，并硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 和写类 `PRAGMA`。
+- MCP 的 `sql_execute` 对 SQLite 仍返回 `unsupported_type`；需要写请使用服务器端工具或本地文件模式。
+- 远程表/视图/列/索引/外键/视图定义按数据源缓存 30 秒，减少 SSH 调用与目标限流；工作台「刷新对象」会立即清空缓存，外部改表后不刷新最多滞后 30 秒。
+- WAL 模式下只读连接可能需要 `-wal`/`-shm` 权限；活跃写入时可能出现 `database is locked`，远程只读查询应避开写入高峰。
+
+**SQL Server TLS 映射**（`sslMode` 与 Encrypt/TrustServerCertificate 语义独立于 MySQL/PG）：
+
+| sslMode | Encrypt | TrustServerCertificate |
+|---|---|---|
+| `None` | false | false |
+| `Preferred`（默认） | true | true |
+| `Required` | true | true |
+| `VerifyCA` / `VerifyFull` | true | false（依赖系统受信任根证书链；SqlClient 无"仅校验链不校验主机名"开关，VerifyCA 退化为完整校验） |
+
+经 SSH 隧道时强制 `TrustServerCertificate=true` 且禁用连接池——隧道已加密，且本地回环地址无法通过证书主机名校验。
+`instanceName` 只允许字母、数字、下划线、连字符和句点（1–128 字符）；填写时连接串为 `host\instance`（非默认端口附 `,port`），留空时为 `host,port`。

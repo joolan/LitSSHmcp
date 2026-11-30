@@ -90,7 +90,7 @@ public static class McpWriteGateFilter
 
         return toolName switch
         {
-            "mysql_execute" or "postgres_execute" =>
+            "mysql_execute" or "postgres_execute" or "sql_execute" =>
                 sql is not null && sqlFilter is not null && IsReadOnlySql(sqlFilter, sql),
             "redis_execute" =>
                 command is not null && RedisCommandPolicy.Classify(command) == RedisCommandKind.ReadOnly,

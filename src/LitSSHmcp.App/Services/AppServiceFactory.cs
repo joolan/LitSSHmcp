@@ -181,8 +181,16 @@ public static class AppServiceFactory
         var limiter = new TargetLimiter(security, ConfigPaths.TargetStateDir);
         var mysql = new MySqlConnectionProvider(configService, knownHosts, security, limiter);
         var postgres = new PostgresConnectionProvider(configService, knownHosts, security, limiter);
+        var sqlServer = new SqlServerConnectionProvider(configService, knownHosts, security, limiter);
         var redis = new RedisConnectionProvider(configService, knownHosts, security, limiter);
-        var drivers = new IDatasourceDriver[] { new MySqlDriver(mysql), new PostgresDriver(postgres), new RedisDriver(redis) };
+        var sqlite = new SqliteConnectionProvider();
+        var ssh = CreateSshService(security, knownHosts, limiter);
+        var remoteSqlite = new RemoteSqliteExecutor(configService, ssh, new SqlFilterService(security));
+        var drivers = new IDatasourceDriver[]
+        {
+            new MySqlDriver(mysql), new PostgresDriver(postgres), new RedisDriver(redis),
+            new SqliteDriver(sqlite, remoteSqlite), new SqlServerDriver(sqlServer)
+        };
         return new DatasourceDriverRegistry(drivers);
     }
 
@@ -198,8 +206,16 @@ public static class AppServiceFactory
         var limiter = new TargetLimiter(security, ConfigPaths.TargetStateDir);
         var mysql = new MySqlConnectionProvider(configService, knownHosts, security, limiter);
         var postgres = new PostgresConnectionProvider(configService, knownHosts, security, limiter);
+        var sqlServer = new SqlServerConnectionProvider(configService, knownHosts, security, limiter);
         var redis = new RedisSessionCache(new RedisConnectionProvider(configService, knownHosts, security, limiter));
-        var drivers = new IDatasourceDriver[] { new MySqlDriver(mysql), new PostgresDriver(postgres), new RedisDriver(redis) };
+        var sqlite = new SqliteConnectionProvider();
+        var ssh = CreateSshService(security, knownHosts, limiter);
+        var remoteSqlite = new RemoteSqliteExecutor(configService, ssh, new SqlFilterService(security));
+        var drivers = new IDatasourceDriver[]
+        {
+            new MySqlDriver(mysql), new PostgresDriver(postgres), new RedisDriver(redis),
+            new SqliteDriver(sqlite, remoteSqlite), new SqlServerDriver(sqlServer)
+        };
         return new DatasourceDriverRegistry(drivers);
     }
 

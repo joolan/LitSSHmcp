@@ -1,6 +1,6 @@
 # LitSSH MCP 工具参考
 
-MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mcp_approval_round` 是宿主内部工具（仅宿主可见）。外部 MCP 客户端看到 **41 个常规工具**，宿主会话看到 **42 个**。工具收敛后不再保留旧名兼容别名。本文档说明每个工具的用途、参数、返回结构与选择路由；各工具 `[Description]` 只保留 1~2 句能力与关键互斥提示，完整的"意图→工具"路由由 `mcp_usage_guide` 提供（见下方路由表）。
+MCP 服务器代码注册 **44 个工具**，按用途分为 15 组；其中 `mcp_approval_round` 是宿主内部工具（仅宿主可见）。外部 MCP 客户端看到 **43 个常规工具**，宿主会话看到 **44 个**。通用 `sql_query` / `sql_execute` 按数据源类型派发，`mysql_*` / `postgres_*` 保留为兼容别名，其余旧名兼容别名已删除。本文档说明每个工具的用途、参数、返回结构与选择路由；各工具 `[Description]` 只保留 1~2 句能力与关键互斥提示，完整的"意图→工具"路由由 `mcp_usage_guide` 提供（见下方路由表）。
 
 > **目标 ID 规范化**：服务器/数据源/应用参数优先按裸 ID 精确匹配（也支持名称或主机名），并兼容 `ssh:` / `ssh://`、`ds:`、`app:` 资产前缀；工具会自动去除前缀，同时保留歧义与禁用校验。
 
@@ -51,7 +51,7 @@ MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mc
 **给 AI 的指令建议**（让工具用得更准）：
 - 直接把本文档的"意图 → 工具路由表"贴进系统提示词，或告诉模型"先调用 `mcp_usage_guide` 再决定用哪个工具"；
 - 强调 ID 约定：服务器 `serverId` 来自 `ssh_list_servers`，数据库 `datasourceId` 来自 `datasource_list`；
-- 强调易混点：`ssh_test_connection`=SSH 连通性，`datasource_test_connection`=数据库/Redis 连通性；`ssh_execute_command`=Shell，`mysql_query/mysql_execute`=SQL，`redis_read/redis_execute`=Redis 命令（写操作需桌面审批）；
+- 强调易混点：`ssh_test_connection`=SSH 连通性，`datasource_test_connection`=数据库/Redis 连通性；`ssh_execute_command`=Shell，`sql_query/sql_execute`=通用数据库 SQL（`mysql_*` / `postgres_*` 为兼容别名），`redis_read/redis_execute`=Redis 命令（写操作需桌面审批）；
 - 敏感命令/SQL 会弹确认（桌面 + CLI 双通道），超时（默认 45s）返回 `status: "approval_timeout"`、拒绝返回 `"rejected"`、通道不可用返回 `"approval_unavailable"`；都不要重试轰炸。
 
 **运行前提**：配置文件 `%APPDATA%\LitSSH\config.json`（本 App 中维护的服务器/数据源/安全策略）；命令与 SQL 审计写入 `%APPDATA%\LitSSH\audit.db`；日志在 `%APPDATA%\LitSSH\logs`。
@@ -69,9 +69,9 @@ MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mc
 | `ssh` | SSH 服务器 | `ssh_list_servers`、`ssh_test_connection`、`ssh_snapshot_get`、`ssh_snapshot_refresh` |
 | `command` | 命令执行 | `ssh_execute_command`、`ssh_execute_fleet`、`ssh_execute_sudo`、`ssh_get_sudo_status` |
 | `fileTransfer` | 文件传输 | `ssh_upload`、`ssh_download`、`ssh_list_files` |
-| `datasource` | 数据源 | `datasource_list`、`datasource_test_connection` |
-| `mysql` | MySQL 执行 | `mysql_query`、`mysql_execute` |
-| `postgres` | PostgreSQL 执行 | `postgres_query`、`postgres_execute` |
+| `datasource` | 数据源 | `datasource_list`、`datasource_test_connection`、`sql_query`、`sql_execute` |
+| `mysql` | MySQL 执行（兼容别名） | `mysql_query`、`mysql_execute` |
+| `postgres` | PostgreSQL 执行（兼容别名） | `postgres_query`、`postgres_execute` |
 | `redis` | Redis | `redis_read`、`redis_execute`、`redis_diagnostics` |
 | `docker` | Docker 容器 | `docker_query`、`docker_restart`、`docker_exec` |
 | `service` | systemd 服务 | `service_query`、`service_restart` |
@@ -122,8 +122,12 @@ MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mc
 | 服务器上有哪些文件 / 看目录 | `ssh_list_files` | |
 | 这台机器能不能sudo / 有没有配置提权 | `ssh_get_sudo_status` | |
 | 上传/下载文件 | `ssh_upload` / `ssh_download` | |
-| **有哪些MySQL / 数据库列表 / 数据库配置信息** | `datasource_list` | ~~ssh_list_servers~~（那是SSH） |
+| **有哪些数据库 / 数据库列表 / 数据库配置信息** | `datasource_list` | ~~ssh_list_servers~~（那是SSH） |
 | **数据库能不能连上 / 测试数据库连接 / 数据库连不上** | `datasource_test_connection` | ~~ssh_test_connection~~（那是SSH） |
+| 通用数据库查数据 / 看表结构 / 执行计划（不限类型） | `sql_query`（action=query / explain） | |
+| 通用数据库体检（不限类型，不支持的类型返回 `unsupported`） | `sql_query`（action=diagnostics） | |
+| 远程 SQLite 只读分析（本机或 SSH 文件） | `sql_query` | `sql_execute` 返回 `unsupported_type` |
+| 通用数据库改数据 / 建表（MySQL / PostgreSQL / SQL Server） | `sql_execute` | SQLite 本期只读，返回 `unsupported_type` |
 | MySQL服务正不正常 / 数据库为什么慢 / 连接数暴涨 | `mysql_query`（action=diagnostics，先做整体诊断） | |
 | 查数据 / 看表结构 / 建表语句 / 查processlist | `mysql_query`（action=query） | |
 | 改数据 / 建表 / 加字段 / 清数据 | `mysql_execute` | |
@@ -294,16 +298,34 @@ MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mc
 
 ### `datasource_list`
 - **参数**：无
-- **返回**：`{ success, count, dataSources: [...] }`，每项含 `id/name/type/host/port/username/defaultDatabase/accessMode/tunnelServerId/tunnelServer/description/tags/accessibleFromSshServers/connectedApplications`
-- **说明**：**密码永不出现在返回中**；`type` 为 `mysql` / `postgres` / `redis`（按类型使用对应组的工具）；`host/port/username` 可直接用于与应用日志中的连接串比对。Web 强制模式下只返回命中 `read` 白名单的 `ds:<id>`，并隐藏未授权隧道服务器（`tunnelServerId`/`tunnelServer` 置空）及未授权 `accessibleFromSshServers` 引用；桌面未启用强制时保持全量。
+- **返回**：`{ success, count, dataSources: [...] }`，每项含 `id/name/type/host/port/username/defaultDatabase/accessMode/tunnelServerId/tunnelServer/sqliteLocation/remoteServerId/remoteServer/remotePath/description/tags/accessibleFromSshServers/connectedApplications`
+- **说明**：**密码永不出现在返回中**；`type` 为 `mysql` / `postgres` / `redis` / `sqlite` / `sqlserver`（按类型使用对应组的工具）；`host/port/username` 可直接用于与应用日志中的连接串比对。远程 SQLite 额外返回 `sqliteLocation=RemoteSsh`、`remoteServerId/remoteServer/remotePath`（远程只读；未授权服务器会隐藏该数据源）。Web 强制模式下只返回命中 `read` 白名单的 `ds:<id>`，并隐藏未授权隧道服务器（`tunnelServerId`/`tunnelServer` 置空）及未授权 `accessibleFromSshServers` 引用；桌面未启用强制时保持全量。
 
 ### `datasource_test_connection`
 - **参数**：`datasourceId` — 数据源标识（ID/名称，可用 `datasource_list` 列出）
-- **返回**：`{ success, status, datasourceId, name, host, port, accessMode, viaTunnelServer, version, durationMs, error }` —— 自动选择直连或建 SSH 隧道
+- **返回**：`{ success, status, datasourceId, name, host, port, accessMode, viaTunnelServer, version, durationMs, error }` —— 自动选择直连、SSH 隧道或远程只读 SQLite
+
+## 通用 SQL 工具（datasource）
+
+`sql_query` / `sql_execute` 按数据源 `type` 从驱动注册表自动派发——MySQL / PostgreSQL / SQLite / SQL Server 接入后立即可用，不再按库增加工具。`mysql_*` / `postgres_*` 保留为兼容别名（工具名、参数、返回不变，内部与通用工具共用同一套安全闸门、审批、超时与审计链路）。
+
+**SQLite 远程只读（第一期）**：SQLite 数据源可以是本机文件或远程 SSH 文件。远程模式通过 SSH 在目标机执行 `sqlite3`（要求 3.33+），只读 URI + `query_only`，不下载整库；`sql_query` 可用，`sql_execute` 仍返回 `unsupported_type`。远程库需目标机可读该文件，WAL 活跃写入时可能返回 `database is locked`。表/视图/列/索引/外键元数据有 **30 秒进程内缓存**，外部改表后对象树/数据源 AI 可能短暂滞后；App 工作台「刷新对象」会清空 App 进程缓存，MCP 进程的缓存 30 秒后自然过期。
+
+### `sql_query`（只读）
+- **参数**：`datasourceId`（ID/名称）、`action`（`query` / `explain` / `diagnostics`）、`sql`（query/explain 必填）、`maxRows`（query 默认 100，上限 1000）
+- **返回**：与 `mysql_query` 相同的 `QueryResultDto`：`{ success, status, datasourceId, name, action, columns, rows, rowCount, truncated, summary, data, durationMs, error }`
+- **action**：`query` 执行只读 SQL；`explain` 分析执行计划（方言由驱动处理：MySQL/PG 用 `EXPLAIN`、SQLite 用 `EXPLAIN QUERY PLAN`、SQL Server 用 `SET SHOWPLAN_XML ON` 并在 finally 复位）；`diagnostics` 返回驱动诊断结果，**无诊断实现时返回 `status: "unsupported"`** 而不是空成功
+- **限制**：单条语句；写语句、数据修改型 CTE、`EXPLAIN ANALYZE <DML>` 分别返回 `blocked` / `not_readonly_statement`
+
+### `sql_execute`（写操作）
+- **参数**：`datasourceId`（ID/名称）、`sql`（单条写 SQL）
+- **返回**：与 `mysql_execute` 相同的 `ExecuteResultDto`
+- **范围**：MySQL / PostgreSQL / SQL Server 可用（SQL Server 仅 SQL 账号认证）；**SQLite 本期只读（本机或远程 SSH 文件），`sql_execute` 返回 `status: "unsupported_type"`**，需要修改本机文件时请到数据库工作台显式开启写入模式
+- **安全链路**：与 `mysql_execute` / `postgres_execute` 完全一致——数据源只读拒绝 → 首关键字只读语句拒绝 → `CheckWrite` 硬拦截 → 敏感语句审批 → 执行 → 全量审计
 
 ## MySQL 执行组（mysql）
 
-所有 MySQL 工具都要求先有数据源配置（WPF 界面或 `config.json` 录入），且入参只有 `datasourceId`，**不含账号密码**。
+所有 MySQL 工具都要求先有数据源配置（WPF 界面或 `config.json` 录入），且入参只有 `datasourceId`，**不含账号密码**。工具名与行为保持不变，实现转调通用核心。
 
 ### `mysql_query`（只读）
 - **参数**：`datasourceId`（ID/名称）、`action`（`query` / `explain` / `diagnostics`）、`sql`（query/explain 必填）、`maxRows`（query 默认 100，上限 1000）
@@ -321,7 +343,7 @@ MCP 服务器代码注册 **42 个工具**，按用途分为 15 组；其中 `mc
 
 ## PostgreSQL 执行组（postgres）
 
-所有 PostgreSQL 工具都要求数据源 `type = postgres`（桌面 App"添加数据源"→类型选 PostgreSQL，端口默认 5432），入参只有 `datasourceId`，**不含账号密码**。连接自动选择直连或经 SSH 隧道（复用同一套隧道/限流/密钥校验链路）。仅读/写/敏感过滤与 MySQL 共用同一套 SQL 安全策略。
+所有 PostgreSQL 工具都要求数据源 `type = postgres`（桌面 App"添加数据源"→类型选 PostgreSQL，端口默认 5432），入参只有 `datasourceId`，**不含账号密码**。连接自动选择直连或经 SSH 隧道（复用同一套隧道/限流/密钥校验链路）。仅读/写/敏感过滤与 MySQL 共用同一套 SQL 安全策略。`postgres_*` 为通用 `sql_query` / `sql_execute` 的兼容别名（工具名/参数/返回不变，内部转调通用核心）。
 
 ### `postgres_query`（只读）
 - **参数**：`datasourceId`（ID/名称）、`action`（`query` / `explain` / `diagnostics`）、`sql`（query/explain 必填）、`maxRows`（query 默认 100，上限 1000）

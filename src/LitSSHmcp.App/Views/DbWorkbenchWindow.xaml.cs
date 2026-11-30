@@ -14,6 +14,7 @@ using LitSSHmcp.App.Services.DatasourceAi;
 using LitSSHmcp.App.ViewModels;
 using LitSSHmcp.Core.Models;
 using LitSSHmcp.Core.Services.Datasource;
+using LitSSHmcp.Core.Services.Sql;
 using Wpf.Ui.Controls;
 using WpfButton = System.Windows.Controls.Button;
 using WpfTextBlock = System.Windows.Controls.TextBlock;
@@ -31,6 +32,7 @@ public partial class DbWorkbenchWindow : FluentWindow
         _vm = new DbWorkbenchViewModel(services: services);
         DataContext = _vm;
         _vm.ConfirmWrite = info => DbWritePreviewWindow.Show(this, info);
+        _vm.ObjectDefinitionRequested += node => _ = ShowObjectDefinitionAsync(node);
         WindowLayout.Attach(this, "dbworkbench");
         _pendingOpenAi = openAi;
         AiDrawer.CloseRequested += CloseAiDrawer;
@@ -656,13 +658,33 @@ public partial class DbWorkbenchWindow : FluentWindow
     private void OnObjectTreeDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (FindAncestor<System.Windows.Controls.TreeViewItem>(e.OriginalSource as DependencyObject)
-                is { DataContext: DbTreeNode { Kind: DbTreeNodeKind.Table or DbTreeNodeKind.View } node })
+                is not { DataContext: DbTreeNode node })
+            return;
+
+        _vm.OnTreeNodeSelected(node);
+        if (node.Kind is DbTreeNodeKind.Table or DbTreeNodeKind.View)
         {
-            _vm.OnTreeNodeSelected(node);
             if (_vm.PreviewCommand.CanExecute(null))
                 _vm.PreviewCommand.Execute(null);
             e.Handled = true;
         }
+        else if (node.Kind == DbTreeNodeKind.Procedure)
+        {
+            if (_vm.ViewDefinitionCommand.CanExecute(null))
+                _vm.ViewDefinitionCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>读取并展示视图 / 存储过程定义（只读代码对话框）。</summary>
+    private async Task ShowObjectDefinitionAsync(DbTreeNode node)
+    {
+        var result = await _vm.GetObjectDefinitionAsync(node);
+        if (!IsLoaded) return;
+        if (result.Success)
+            DbObjectDefinitionWindow.Show(this, result.Title, node.Name, result.Message);
+        else
+            ResultDialog.Show(this, result.Title, node.Name, result.Message, isError: true);
     }
 
     /// <summary>右键菜单：复制当前选中对象名（PG 为 schema.name）。</summary>
@@ -867,44 +889,7 @@ public partial class DbWorkbenchWindow : FluentWindow
     }
 
     private string SqlLiteral(object? value)
-    {
-        if (value is null || value == DBNull.Value)
-            return "NULL";
-        var isMySql = _vm.SelectedDatasource?.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase) == true;
-        var isPostgres = _vm.SelectedDatasource?.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase) == true;
-        return value switch
-        {
-            string s => isMySql ? MySqlStringLiteral(s) : isPostgres ? PostgresStringLiteral(s) : "'" + s.Replace("'", "''") + "'",
-            byte[] bytes => isMySql
-                ? "X'" + Convert.ToHexString(bytes) + "'"
-                : isPostgres ? "decode('" + Convert.ToHexString(bytes) + "','hex')" : "X'" + Convert.ToHexString(bytes) + "'",
-            bool b => b ? "1" : "0",
-            DateTime dt => "'" + dt.ToString("yyyy-MM-dd HH:mm:ss") + "'",
-            _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "NULL"
-        };
-    }
-
-    private static string MySqlStringLiteral(string value)
-    {
-        var sb = new StringBuilder("'");
-        foreach (var ch in value)
-        {
-            switch (ch)
-            {
-                case '\\': sb.Append("\\\\"); break;
-                case '\'': sb.Append("''"); break;
-                case '\0': sb.Append("\\0"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\u001a': sb.Append("\\Z"); break;
-                default: sb.Append(ch); break;
-            }
-        }
-        return sb.Append('\'').ToString();
-    }
-
-    private static string PostgresStringLiteral(string value) =>
-        "E'" + value.Replace("\\", "\\\\").Replace("'", "''").Replace("\n", "\\n").Replace("\r", "\\r") + "'";
+        => SqlDialect.Literal(_vm.SelectedDatasource?.Type, value);
 
     private DataRowView? CurrentResultRow()
     {

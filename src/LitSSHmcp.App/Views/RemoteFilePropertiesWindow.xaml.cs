@@ -23,7 +23,22 @@ public partial class RemoteFilePropertiesWindow : FluentWindow
         NameText.Text = item.Name;
         PathText.Text = item.FullName;
         TypeText.Text = item.IsDirectory ? "目录" : item.IsSymbolicLink ? "符号链接" : "文件";
-        SizeText.Text = item.IsDirectory ? "—" : $"{item.SizeText}（{item.Size} 字节）";
+        if (item.IsSymbolicLink)
+        {
+            LinkTargetLabel.Visibility = Visibility.Visible;
+            LinkTargetText.Visibility = Visibility.Visible;
+            LinkTargetText.Text = "读取中…";
+        }
+        if (item.IsDirectory)
+        {
+            SizeText.Text = "—";
+            CalcSizeButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SizeText.Text = $"{item.SizeText}（{item.Size} 字节）";
+            CalcSizeButton.Visibility = Visibility.Collapsed;
+        }
         // LastModified 现为 UTC（源自 SFTP epoch mtime），显示时转本地时区
         ModifiedText.Text = item.LastModified == default ? "—" : item.LastModified.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
 
@@ -33,7 +48,7 @@ public partial class RemoteFilePropertiesWindow : FluentWindow
         ModeBox.Text = octal ?? (item.IsDirectory ? "755" : "644");
         SetFromOctal(ModeBox.Text);
 
-        Loaded += async (_, _) => await LoadAccountsAsync();
+        Loaded += async (_, _) => await Task.WhenAll(LoadAccountsAsync(), LoadLinkTargetAsync());
     }
 
     private async Task LoadAccountsAsync()
@@ -49,6 +64,21 @@ public partial class RemoteFilePropertiesWindow : FluentWindow
         catch
         {
             // 账号列表加载失败：下拉为空
+        }
+    }
+
+    private async Task LoadLinkTargetAsync()
+    {
+        if (!_item.IsSymbolicLink)
+            return;
+        try
+        {
+            var (target, error) = await _vm.GetSymbolicLinkTargetAsync(_item);
+            LinkTargetText.Text = target is { } value ? value : "读取失败：" + (error ?? "未知错误");
+        }
+        catch (Exception ex)
+        {
+            LinkTargetText.Text = "读取失败：" + ex.Message;
         }
     }
 
@@ -139,6 +169,23 @@ public partial class RemoteFilePropertiesWindow : FluentWindow
     {
         try { Clipboard.SetText(_item.FullName); } catch { /* ignore */ }
     }
+
+    private void OnCalcSize(object sender, RoutedEventArgs e) => AsyncOperation.Run("计算目录大小", async () =>
+    {
+        CalcSizeButton.IsEnabled = false;
+        SizeText.Text = "计算中…";
+        try
+        {
+            var (bytes, error) = await _vm.GetDirectorySizeAsync(_item);
+            SizeText.Text = bytes is { } b
+                ? $"{RemoteFileItem.FormatSize(b)}（{b:N0} 字节）"
+                : "计算失败：" + error;
+        }
+        finally
+        {
+            CalcSizeButton.IsEnabled = true;
+        }
+    });
 
     private void OnApply(object sender, RoutedEventArgs e) => AsyncOperation.Run("修改远端文件权限", async () =>
     {

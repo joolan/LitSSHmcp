@@ -259,6 +259,8 @@ public partial class RemoteFileEditorWindow : Wpf.Ui.Controls.FluentWindow
             return "dockerfile";
         return Path.GetExtension(name).ToLowerInvariant() switch
         {
+            // AvalonEdit 6.3 内置定义里没有 Bash/Shell，shell 脚本走自研 bash 高亮。
+            ".sh" or ".bash" or ".zsh" or ".ksh" => "bash",
             ".conf" or ".nginx" => "conf",
             ".properties" => "properties",
             ".ini" => "ini",

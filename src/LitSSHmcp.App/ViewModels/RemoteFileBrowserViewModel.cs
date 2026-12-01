@@ -307,8 +307,73 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
         _ => $"{bytes / 1024.0 / 1024 / 1024:F2} GB"
     };
 
+    /// <summary>
+    /// 在远端统计目录大小：优先 GNU du -sb（字节），不支持时回退 du -sk（KB×1024）。
+    /// 单条命令 30 秒超时；失败返回错误文案交给 UI 展示，不抛异常。
+    /// </summary>
+    public async Task<(long? Bytes, string? Error)> GetDirectorySizeAsync(RemoteFileItem item)
+    {
+        var target = Quote(item.FullName);
+        var commands = new[] { $"du -sb -- {target}", $"du -sk -- {target}" };
+        for (var i = 0; i < commands.Length; i++)
+        {
+            try
+            {
+                var result = await _ssh.ExecuteCommandAsync(_server, commands[i], timeoutSeconds: 30);
+                if (!result.Success || string.IsNullOrWhiteSpace(result.Output))
+                    continue;
+
+                var firstLine = result.Output.Replace("\r\n", "\n").Split('\n')[0].Trim();
+                var number = firstLine.Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries)[0];
+                if (long.TryParse(number, out var value) && value >= 0)
+                    return (i == 0 ? value : value * 1024, null);
+            }
+            catch
+            {
+                // 命令异常/超时：尝试下一种 du 写法
+            }
+        }
+        return (null, "远端 du 不可用或超时");
+    }
+
+    /// <summary>
+    /// 读取符号链接指向的原始路径：优先 readlink --，busybox 不支持 -- 时回退不带 --。
+    /// 单条命令 30 秒超时；失败返回错误文案交给 UI 展示，不抛异常。
+    /// 保留 readlink 的原始输出（相对路径不改写），仅去掉行尾换行。
+    /// </summary>
+    public async Task<(string? Target, string? Error)> GetSymbolicLinkTargetAsync(RemoteFileItem item)
+    {
+        var target = Quote(item.FullName);
+        var commands = new[] { $"readlink -- {target}", $"readlink {target}" };
+        for (var i = 0; i < commands.Length; i++)
+        {
+            try
+            {
+                var result = await _ssh.ExecuteCommandAsync(_server, commands[i], timeoutSeconds: 30);
+                if (!result.Success)
+                    continue;
+                var value = result.Output.TrimEnd('\r', '\n');
+                // 某些 readlink 实现不支持 -- 时仍以 0 退出并把错误写到 stdout，
+                // 这种输出不能当成链接目标，继续尝试不带 -- 的写法。
+                if (!string.IsNullOrWhiteSpace(value) &&
+                    !value.StartsWith("readlink: ", StringComparison.OrdinalIgnoreCase))
+                    return (value, null);
+            }
+            catch
+            {
+                // 命令异常/超时：尝试下一种 readlink 写法
+            }
+        }
+        return (null, "远端 readlink 不可用、超时或链接无目标");
+    }
+
     public async Task DownloadAsync(RemoteFileItem item, string localPath)
     {
+        // 保存对话框允许手输非法字符，落盘前再清洗一次文件名（目录部分不动）。
+        var directory = Path.GetDirectoryName(localPath);
+        var fileName = RemotePathGuard.SanitizeFileName(Path.GetFileName(localPath));
+        localPath = string.IsNullOrEmpty(directory) ? fileName : Path.Combine(directory, fileName);
+
         IsBusy = true;
         StatusMessage = $"下载中: {item.Name}…";
         try
@@ -395,6 +460,14 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
     public void RequestCd(RemoteFileItem item)
     {
         var dir = item.IsDirectory ? item.FullName : ParentOf(item.FullName);
+        RequestCdToPath(dir);
+    }
+
+    /// <summary>切换到指定目录并在终端执行 cd（空白处 / 空目录右键时用当前目录）。</summary>
+    public void RequestCdToPath(string dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir))
+            return;
         if (CdRequested is { } cd)
         {
             cd(dir);

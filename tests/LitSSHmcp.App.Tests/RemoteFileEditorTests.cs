@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Threading;
+using LitSSHmcp.App.Controls;
 using LitSSHmcp.App.Services.RemoteFiles;
 using LitSSHmcp.App.ViewModels;
 using LitSSHmcp.App.Views;
@@ -53,6 +55,52 @@ public class RemoteFileEditorTests
             new SshServerConfig { Id = "s1", Name = "web-01", Host = "127.0.0.1" },
             null!, "/home/test"));
         Assert.Null(ex);
+    }
+
+    [Fact]
+    public void Shell_extensions_route_to_bash_syntax_highlighting()
+    {
+        var method = typeof(RemoteFileEditorWindow).GetMethod(
+            "ConfigLanguageFor", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        foreach (var path in new[]
+                 {
+                     "/srv/deploy.sh", "/home/u/init.bash", "C:\\tmp\\alias.zsh", "setup.ksh",
+                     "DEPLOY.SH" // 大小写不敏感
+                 })
+            Assert.Equal("bash", (string?)method!.Invoke(null, new object[] { path }));
+    }
+
+    [Fact]
+    public void Non_shell_extensions_keep_existing_highlighting_route()
+    {
+        var method = typeof(RemoteFileEditorWindow).GetMethod(
+            "ConfigLanguageFor", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(method);
+
+        string? Lang(string path) => (string?)method!.Invoke(null, new object[] { path });
+
+        // 这些仍走 AvalonEdit 内置定义，不被自研高亮抢走
+        Assert.Null(Lang("/srv/Program.cs"));
+        Assert.Null(Lang("/srv/app.py"));
+        Assert.Null(Lang("/srv/query.sql"));
+        Assert.Equal("conf", Lang("/etc/nginx/nginx.conf"));
+        Assert.Equal("dockerfile", Lang("/srv/Dockerfile.dev"));
+    }
+
+    [Fact]
+    public void Bash_highlighter_colors_keywords_commands_and_comments()
+    {
+        var tokens = SyntaxHighlighter.Highlight(
+            "#!/bin/bash\nfor i in 1 2; do echo $i; systemctl status nginx; done # tail",
+            "bash");
+
+        Assert.Contains(tokens, t => t.Text == "for" && t.Bold);
+        Assert.Contains(tokens, t => t.Text == "echo" && t.Bold);
+        Assert.Contains(tokens, t => t.Text == "systemctl" && t.Bold);
+        Assert.Contains(tokens, t => t.Text == "#!/bin/bash");
+        Assert.Contains(tokens, t => t.Text == "# tail");
     }
 
     private static Exception? RunSta(Action action)

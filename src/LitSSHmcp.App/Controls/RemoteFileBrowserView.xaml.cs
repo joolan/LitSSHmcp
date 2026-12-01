@@ -185,7 +185,7 @@ public partial class RemoteFileBrowserView : UserControl
     {
         if (ViewModel is not { } vm || vm.SelectedItem is not { } item || item.IsDirectory)
             return;
-        var suggested = RemotePathGuard.TryFileName(item.Name, out var safeName) ? safeName : "download";
+        var suggested = RemotePathGuard.SanitizeFileName(item.Name);
         var dialog = new SaveFileDialog { Title = "下载到", FileName = suggested, Filter = "所有文件|*.*" };
         if (dialog.ShowDialog(Owner) != true)
             return;
@@ -289,8 +289,12 @@ public partial class RemoteFileBrowserView : UserControl
 
     private void OnCd(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is { } vm && vm.SelectedItem is { } item)
+        if (ViewModel is not { } vm)
+            return;
+        if (vm.SelectedItem is { } item)
             vm.RequestCd(item);
+        else if (!string.IsNullOrWhiteSpace(vm.CurrentPath))
+            vm.RequestCdToPath(vm.CurrentPath);
     }
 
     // ---- 终端操作（日志）----
@@ -300,17 +304,29 @@ public partial class RemoteFileBrowserView : UserControl
         var hit = FileList.InputHitTest(Mouse.GetPosition(FileList)) as DependencyObject;
         var onItem = FindAncestor<ListViewItem>(hit) is not null;
         RestoreContextMenuItems();
+
+        var vm = ViewModel;
+        // 这两项的可用性只取决于当前上下文，与是否右键在条目上无关。
+        NewFileMenuItem.IsEnabled = vm is not null;
+        PasteMenuItem.IsEnabled = vm?.HasClipboard == true;
+
         if (!onItem)
         {
+            // 空白处（含空文件夹）右键：清空选择，仅保留不依赖选中项的目录级 / 全局操作。
             FileList.SelectedItem = null;
-            NewFileMenuItem.IsEnabled = ViewModel is not null;
-            // 空白处右键只保留“新建文件”，避免出现一堆针对未选中项的操作。
+            var keep = new HashSet<UIElement>
+            {
+                NewFileMenuItem,
+                PasteMenuItem,
+                CdMenuItem,
+                OpenTrashMenuItem
+            };
             if (FileList.ContextMenu is { } menu)
             {
                 foreach (var entry in menu.Items)
                 {
                     if (entry is UIElement element)
-                        element.Visibility = ReferenceEquals(entry, NewFileMenuItem)
+                        element.Visibility = keep.Contains(element)
                             ? Visibility.Visible
                             : Visibility.Collapsed;
                 }
@@ -318,7 +334,6 @@ public partial class RemoteFileBrowserView : UserControl
             return;
         }
 
-        var vm = ViewModel;
         // 只在同时具备交互式终端（SSH 会话标签）的文件面板中显示；远程复制 / 选择目录窗口没有终端。
         TerminalOpsMenuItem.Visibility = vm?.TerminalCommandSender is not null
             ? Visibility.Visible
@@ -326,7 +341,6 @@ public partial class RemoteFileBrowserView : UserControl
 
         var isFile = vm?.SelectedItem is { IsDirectory: false };
         EditOnlineMenuItem.IsEnabled = isFile && vm?.SelectedItem is { IsSymbolicLink: false };
-        NewFileMenuItem.IsEnabled = vm is not null;
         TerminalOpsMenuItem.IsEnabled = isFile;
         TerminalOpsMenuItem.ToolTip = isFile
             ? "在右侧终端执行日志命令（终端需空闲并已连接）"

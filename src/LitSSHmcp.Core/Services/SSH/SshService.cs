@@ -1189,6 +1189,23 @@ public class SshService : ISshService
         }, ct);
     }
 
+    /// <summary>清洗后的文件名若与本地已有文件重名，追加 (1)(2)… 避免静默覆盖。</summary>
+    internal static string MakeUniquePath(string path)
+    {
+        if (!File.Exists(path))
+            return path;
+
+        var dir = Path.GetDirectoryName(path) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var ext = Path.GetExtension(path);
+        for (var i = 1; ; i++)
+        {
+            var candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
+            if (!File.Exists(candidate))
+                return candidate;
+        }
+    }
+
     public async Task<BatchTransferResult> DownloadBatchAsync(SshServerConfig server, IReadOnlyList<string> remotePaths,
         string localDirectory, bool recursive, int maxFiles, long maxTotalBytes, Func<string, bool>? overwriteResolver = null, CancellationToken ct = default,
         IProgress<BatchTransferFileProgress>? progress = null)
@@ -1232,6 +1249,18 @@ public class SshService : ISshService
                         break;
 
                     var localPath = RemotePathGuard.ResolveLocalUnder(localRoot, relative);
+                    var wasSanitized = false;
+                    if (localPath is null)
+                    {
+                        // 远端文件名含 Windows 非法字符（如时间戳里的冒号）：清洗后重试。
+                        // 只做名称转换，仍交给 ResolveLocalUnder 做越界/守卫判定。
+                        var clean = RemotePathGuard.SanitizeRelativePath(relative);
+                        if (clean is not null)
+                        {
+                            localPath = RemotePathGuard.ResolveLocalUnder(localRoot, clean);
+                            wasSanitized = localPath is not null && !string.Equals(clean, relative, StringComparison.Ordinal);
+                        }
+                    }
                     if (localPath is null)
                     {
                         result.Files.Add(new BatchFileResult
@@ -1244,6 +1273,10 @@ public class SshService : ISshService
                         ReportBatchProgress(progress, result.Files.Count, items.Count, remote, string.Empty, false, "远端路径不安全或本地路径越界", 0, result.TotalBytes);
                         continue;
                     }
+
+                    // 清洗过的文件名可能与既有下载重名，追加 (1)(2) 避免静默覆盖。
+                    if (wasSanitized)
+                        localPath = MakeUniquePath(localPath);
 
                     try
                     {

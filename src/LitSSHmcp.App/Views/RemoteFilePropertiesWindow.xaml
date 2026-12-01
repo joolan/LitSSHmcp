@@ -24,7 +24,7 @@
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Grid.Column="0" Text="名称:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
@@ -37,11 +37,21 @@
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="类型:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
                     <TextBlock Grid.Row="2" Grid.Column="1" x:Name="TypeText" Margin="0,0,0,6"/>
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="大小:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
-                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="SizeText" Margin="0,0,0,6"/>
+                    <TextBlock Grid.Row="3" Grid.Column="0" x:Name="LinkTargetLabel" Text="指向:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6" Visibility="Collapsed"/>
+                    <TextBox Grid.Row="3" Grid.Column="1" x:Name="LinkTargetText" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                             FontFamily="{DynamicResource AppFontMonoFamily}" FontSize="{DynamicResource AppFontSizeCaption}"
+                             TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"
+                             ToolTip="符号链接指向的原始路径（readlink 结果；相对路径相对链接所在目录）"/>
 
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="修改时间:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
-                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="ModifiedText" Margin="0,0,0,6"/>
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="大小:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
+                    <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock x:Name="SizeText" VerticalAlignment="Center"/>
+                        <ui:Button x:Name="CalcSizeButton" Content="计算" Padding="10,2" Margin="8,-2,0,-2"
+                                   Visibility="Collapsed" Click="OnCalcSize" ToolTip="在远端执行 du 统计目录大小"/>
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="修改时间:" Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,8,6"/>
+                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="ModifiedText" Margin="0,0,0,6"/>
                 </Grid>
 
                 <Separator Margin="0,6,0,10"/>

@@ -14,6 +14,17 @@
   - **生命周期**：可随 App 启动自动开启，临时开启默认 120 分钟自动停止，退出 App/休眠/重启 Windows 即停止；配置独立保存为 `file-server.json`（原子写入 + `.bak` 回退），已纳入存储占用统计与定时备份项目。v1 不提供删除/重命名/新建目录，也不使用 HTTPS。
   - **验证**：新增 Core `FileServer` 测试 54 项（路径策略/根盘符/保留临时目录/选项/Range/回环集成：会话、列表、下载、Range、上传、覆盖保护、匿名上传、ZIP、zip ticket、HEAD 票据、临时目录隔离、停止）与 App `FileServerConfigurationTests` 5 项（XAML 解析/备份项目/URL ACL 与防火墙命令/配置持久化/随配置启动与停止）；Core/App/测试项目构建 0 警告 0 错误。
 
+- **SSH 文件浏览器：符号链接属性显示指向目标**：右键「属性 / 权限…」对符号链接新增「指向」行，打开窗口时异步执行远端 `readlink -- '<path>'`（busybox 不支持 `--` 时回退不带 `--`，单条 30 秒超时），显示链接保存的原始路径（相对路径不改写、可直接选中复制），失败显示明确文案而非卡在「读取中…」。`RemoteFileBrowserViewModel.GetSymbolicLinkTargetAsync` 过滤 `readlink: ` 前缀的伪成功输出，避免把错误文本当成目标。新增 `RemoteFileBrowserLinkTargetTests` 4 项。
+
+- **SSH 文件浏览器：空文件夹右键补齐目录级操作**：左侧文件列表空白处（含空文件夹）右键此前只保留「新建文件」，导致「粘贴 / 切换到所在目录 / 打开回收站」不可见。现在空白处右键保留这四项不依赖选中项的操作：`PasteMenuItem.IsEnabled` 改由 `HasClipboard` 决定；「切换到所在目录」在选中项存在时仍用该项目录（文件取父目录），无选中项时经新增的 `RequestCdToPath` 用 `CurrentPath`；「打开回收站」本就不依赖选中项，直接显示。相关菜单项补齐 `x:Name` 供可见性切换，分隔符在空白处一并折叠。新增 `RemoteFileBrowserContextMenuTests` 6 项（XAML/代码守门 + cd 行为 + 原语义回归）。
+
+- **SSH 文件浏览器：目录大小按需计算 + 下载文件名自动清洗**
+  - **目录大小**：右键「文件属性」对目录新增「计算」按钮，点击后经 `RemoteFileBrowserViewModel.GetDirectorySizeAsync` 在远端执行 `du -sb`（busybox 回退 `du -sk`，单条 30 秒超时），异步展示格式化大小与字节数；`du` 不可用或超时给出明确提示，不再固定显示「—」。
+  - **下载文件名**：`RemotePathGuard` 新增 `SanitizeFileName` / `SanitizeRelativePath`，把 Windows 非法字符（冒号等）替换为下划线，并处理保留名、尾随点空格与长度；**安全守卫本身不放宽**。单文件下载的建议名与落盘前都清洗；批量下载/拖出下载在 `ResolveLocalUnder` 失败时清洗重试，清洗过的文件重名追加 `(1)(2)` 避免静默覆盖。例如 `2022-07-26-10:58:01-fengli.sq` 落盘为 `2022-07-26-10_58_01-fengli.sq`。
+  - **验证**：新增 `DownloadFileNameTests` 12 项 + `RemoteFileBrowserDirectorySizeTests` 5 项；构建 0 警告 0 错误，串行全量 3036 项全过。
+
+- **在线文件编辑器支持 shell 脚本语法高亮**：`RemoteFileEditorWindow.ConfigLanguageFor` 增加 `.sh` / `.bash` / `.zsh` / `.ksh` → `bash` 映射，复用 `ConfigSyntaxTransformer` + `SyntaxHighlighter` 的现有 bash 能力（关键字/命令/字符串/数字/`#` 注释着色）。AvalonEdit 6.3 内置 22 种高亮定义不含 Bash/Shell，此前这些扩展名落到 `GetDefinitionByExtension` 返回 `null`、无着色；其余扩展名路由不变。新增 `RemoteFileEditorTests` 3 项；构建 0 警告 0 错误，串行全量 3019 项全过。
+
 - **SQLite 远程 SSH 文件（第一期只读）**：数据源新增 `sqliteLocation`（`LocalFile` / `RemoteSsh`）、`remoteServerId`、`remotePath`、可选 `remoteSqlite3Path`；远程模式通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+ `-json`；路径留空使用 PATH，多版本环境可指定独立高版本），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致，每次查询一条 SSH 命令），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，不下载整库。新增 `IRemoteSqliteExecutor` / `RemoteSqliteExecutor`，`SqliteDriver` 的本机与远程分支共用对象浏览、视图定义、执行计划与诊断；远程写统一拒绝，MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`。安全加固：硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；远程路径固定、扩展名校验；MCP 授权目标同时校验 `ds:<id>` 与 `ssh:<serverId>`；数据源编辑页支持本机/远程切换、SSH 服务器与远程路径，远程强制只读；远程表/视图/列/索引/外键/视图定义使用 30 秒短 TTL 缓存，工作台「刷新对象」清空缓存，降低 SSH 命令频率与目标限流压力。测试新增 `RemoteSqliteExecutorTests`（25 项）与 `SqliteMetadataCacheTests`（2 项）并同步配置/工具/安全文档。
 
 - **SQL Server 数据源正式接入（SQLite / SQL Server 扩展第 3 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2 之后；复用第 2 批方言基础设施，桌面 AI 与 MCP 通用 SQL 工具同步放开。

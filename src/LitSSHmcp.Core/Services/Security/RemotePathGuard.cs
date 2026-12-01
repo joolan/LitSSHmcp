@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace LitSSHmcp.Core.Services.Security;
 
 /// <summary>
@@ -20,6 +22,54 @@ public static class RemotePathGuard
         ".hta", ".scr", ".pif", ".lnk", ".reg", ".cpl", ".dll", ".jar",
         ".py", ".sh", ".bash", ".zsh", ".fish", ".command", ".app", ".desktop"
     };
+
+    /// <summary>
+    /// 把远端文件名清洗成可安全落盘的 Windows 名称：非法字符→下划线，处理保留名/尾随点空格/长度。
+    /// 仅用于下载落盘前的名称转换；安全判定仍由 TryFileName / ResolveLocalUnder 负责，不放松守卫本身。
+    /// </summary>
+    public static string SanitizeFileName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "download";
+
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(name.Length);
+        foreach (var c in name.Trim())
+        {
+            sb.Append(char.IsControl(c) || invalid.Contains(c) ||
+                      c is '/' or '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*'
+                ? '_'
+                : c);
+        }
+
+        var result = sb.ToString().TrimEnd(' ', '.');
+        if (result.Length > 200)
+            result = result[..200].TrimEnd(' ', '.');
+        if (string.IsNullOrWhiteSpace(result))
+            return "download";
+
+        var stem = result.Split('.')[0].TrimEnd(' ');
+        if (ReservedNames.Contains(stem))
+            result = "_" + result;
+        return result;
+    }
+
+    /// <summary>清洗远端相对路径的每一段；空段与 . / .. 仍返回 null，不绕过穿越防护。</summary>
+    public static string? SanitizeRelativePath(string? relative)
+    {
+        if (string.IsNullOrWhiteSpace(relative))
+            return null;
+
+        var parts = relative.Replace('\\', '/').Split('/');
+        var segments = new string[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (string.IsNullOrEmpty(parts[i]) || parts[i] is "." or "..")
+                return null;
+            segments[i] = SanitizeFileName(parts[i]);
+        }
+        return string.Join('/', segments);
+    }
 
     public static bool TryFileName(string? name, out string safe)
     {

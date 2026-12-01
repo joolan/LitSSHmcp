@@ -50,11 +50,11 @@
                     <Separator/>
                     <MenuItem Header="复制" Click="OnCopy"/>
                     <MenuItem Header="剪切" Click="OnCut"/>
-                    <MenuItem Header="粘贴" Click="OnPaste"/>
+                    <MenuItem x:Name="PasteMenuItem" Header="粘贴" Click="OnPaste"/>
                     <Separator/>
                     <MenuItem Header="复制到远程服务器…" Click="OnCopyToRemote"/>
                     <Separator/>
-                    <MenuItem Header="切换到所在目录（终端 cd）" Click="OnCd"/>
+                    <MenuItem x:Name="CdMenuItem" Header="切换到所在目录（终端 cd）" Click="OnCd"/>
                     <MenuItem x:Name="TerminalOpsMenuItem" Header="终端操作"
                               Style="{DynamicResource FixedSubmenuHeaderStyle}">
                         <MenuItem Header="搜索最近 1 小时日志…" Click="OnLogSearchLastHour"
@@ -80,7 +80,7 @@
                     <Separator/>
                     <MenuItem Header="重命名…" Click="OnRename"/>
                     <MenuItem Header="删除（移到回收站）" Click="OnDelete"/>
-                    <MenuItem Header="打开回收站…" Click="OnOpenTrash"/>
+                    <MenuItem x:Name="OpenTrashMenuItem" Header="打开回收站…" Click="OnOpenTrash"/>
                 </ContextMenu>
             </ListView.ContextMenu>
             <ListView.View>

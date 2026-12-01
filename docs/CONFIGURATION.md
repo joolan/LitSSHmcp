@@ -6,6 +6,8 @@
 >
 > 工具箱「轻量 DNS」使用独立文件 `%APPDATA%\LitSSH\dns-server.json`（监听地址/端口、上游、缓存、本地记录、客户端 ACL、域名黑白名单、QPS/RRL 等），同样不参与 `config.json`，并纳入存储维护统计和定时备份项目。
 >
+> 工具箱「简易 HTTP 文件服务器」使用独立文件 `%APPDATA%\LitSSH\file-server.json`（监听地址/端口、共享根目录、客户端 ACL、下载/文件夹 ZIP/上传、上传口令 PBKDF2 哈希、单文件/并发/ZIP 提示阈值、会话与登录失败限制等），同样不参与 `config.json`，并纳入存储维护统计和定时备份项目；上传口令哈希不保存明文。
+>
 > 工具箱「环境变量」直接管理 Windows 用户/系统环境变量注册表，不属于 `config.json`；变更审计写入 `audit.db`，自动备份以 DPAPI 加密保存到 `%APPDATA%\LitSSH\env-var-backups`。
 
 ```json

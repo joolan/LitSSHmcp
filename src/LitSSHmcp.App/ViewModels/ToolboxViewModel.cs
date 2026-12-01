@@ -383,6 +383,7 @@ public sealed class ToolboxItemViewModel : INotifyPropertyChanged
             "vault" => SymbolRegular.LockClosed24,
             "wake-on-lan" => SymbolRegular.Power24,
             "http-proxy" => SymbolRegular.Globe24,
+            "file-server" => SymbolRegular.FolderOpen24,
             "environment-variables" => SymbolRegular.Settings24,
             _ => SymbolRegular.Wrench24
         }

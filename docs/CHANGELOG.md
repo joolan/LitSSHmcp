@@ -6,6 +6,14 @@
 
 ### 新增
 
+- **简易 HTTP 文件服务器（工具箱）**：让同一局域网的手机、平板或其他电脑用浏览器浏览、下载和上传指定目录，无需安装客户端。基于 Windows 自带 `HttpListener`（HTTP.sys），不引入额外运行时，发布包体积基本不变；前端为嵌入式单页（`EmbeddedResource`，无 CDN）。
+  - **能力**：默认端口 `8088`、匿名只读；文件 Range 断点下载、UTF-8 文件名、单文件/多选 ZIP、整文件夹 ZIP 流式生成（不落临时文件）、文件夹上传自动建子目录、同名文件默认自动重命名、单文件大小与并发上限；ZIP 条目数/原始大小阈值按需求**只提示不阻断**。
+  - **权限**：上传默认关闭，开启后默认要求单一口令（PBKDF2-SHA256 加盐，仅保护上传，浏览/下载匿名）；保留「允许匿名上传」开关但默认关闭并二次确认。默认监听 `0.0.0.0:8088`（首次使用需一次性 UAC 授权 URL ACL），仅允许回环与私有网段客户端，支持 IP/CIDR 白名单；改为 `127.0.0.1` 可仅本机访问且无需 URL ACL 与防火墙规则。
+  - **上传入口**：设置口令后工具栏固定显示「开启上传」按钮，点击输入口令即解锁上传；修复 `/api/session` 未返回 `allowUpload` 导致有口令时网页看不到上传入口的问题。
+  - **安全**：路径严格限制在根目录内，拒绝 `..`、盘符、UNC、NTFS 数据流、保留设备名、结尾点/空格与重解析点；上传先写 `<root>/.litssh-tmp` 再移动；会话仅内存、绑定客户端 IP、默认 8 小时，配合 CSRF token、Origin/Host 校验与按 IP 登录失败封禁；口令与上传内容不写日志。
+  - **生命周期**：可随 App 启动自动开启，临时开启默认 120 分钟自动停止，退出 App/休眠/重启 Windows 即停止；配置独立保存为 `file-server.json`（原子写入 + `.bak` 回退），已纳入存储占用统计与定时备份项目。v1 不提供删除/重命名/新建目录，也不使用 HTTPS。
+  - **验证**：新增 Core `FileServer` 测试 54 项（路径策略/根盘符/保留临时目录/选项/Range/回环集成：会话、列表、下载、Range、上传、覆盖保护、匿名上传、ZIP、zip ticket、HEAD 票据、临时目录隔离、停止）与 App `FileServerConfigurationTests` 5 项（XAML 解析/备份项目/URL ACL 与防火墙命令/配置持久化/随配置启动与停止）；Core/App/测试项目构建 0 警告 0 错误。
+
 - **SQLite 远程 SSH 文件（第一期只读）**：数据源新增 `sqliteLocation`（`LocalFile` / `RemoteSsh`）、`remoteServerId`、`remotePath`、可选 `remoteSqlite3Path`；远程模式通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+ `-json`；路径留空使用 PATH，多版本环境可指定独立高版本），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致，每次查询一条 SSH 命令），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，不下载整库。新增 `IRemoteSqliteExecutor` / `RemoteSqliteExecutor`，`SqliteDriver` 的本机与远程分支共用对象浏览、视图定义、执行计划与诊断；远程写统一拒绝，MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`。安全加固：硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；远程路径固定、扩展名校验；MCP 授权目标同时校验 `ds:<id>` 与 `ssh:<serverId>`；数据源编辑页支持本机/远程切换、SSH 服务器与远程路径，远程强制只读；远程表/视图/列/索引/外键/视图定义使用 30 秒短 TTL 缓存，工作台「刷新对象」清空缓存，降低 SSH 命令频率与目标限流压力。测试新增 `RemoteSqliteExecutorTests`（25 项）与 `SqliteMetadataCacheTests`（2 项）并同步配置/工具/安全文档。
 
 - **SQL Server 数据源正式接入（SQLite / SQL Server 扩展第 3 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2 之后；复用第 2 批方言基础设施，桌面 AI 与 MCP 通用 SQL 工具同步放开。

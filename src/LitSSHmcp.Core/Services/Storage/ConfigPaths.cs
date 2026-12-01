@@ -46,6 +46,9 @@ public static class ConfigPaths
     /// <summary>轻量 DNS 服务器配置（监听、上游、本地记录、缓存与拦截策略）。</summary>
     public static string DnsConfigFile => Path.Combine(AppDataDir, "dns-server.json");
 
+    /// <summary>简易 HTTP 文件服务器配置（监听、根目录、权限、上传与 ZIP 策略）。</summary>
+    public static string FileServerConfigFile => Path.Combine(AppDataDir, "file-server.json");
+
     public static string LogsDir => Path.Combine(AppDataDir, "logs");
 
     private static string Initialize()

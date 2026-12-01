@@ -112,6 +112,8 @@ public partial class App : Application
         Exit += (_, _) => AppServiceFactory.DisposeProxyHost();
         // 轻量 DNS：退出时停止监听并释放 UDP/TCP 端口
         Exit += (_, _) => AppServiceFactory.DisposeDnsHost();
+        // 简易 HTTP 文件服务器：退出时停止监听并释放 HTTP 端口
+        Exit += (_, _) => AppServiceFactory.DisposeFileServerHost();
         // 内置 MCP 宿主池：退出时结束池内常驻子进程（进程级，需在退出前统一释放）
         Exit += (_, _) => _ = LitSSHmcp.Agent.McpBuiltinHostPool.ShutdownAsync();
 
@@ -349,6 +351,9 @@ public partial class App : Application
 
         // 轻量 DNS：只有配置 Enabled=true 才启动；失败不阻断 App。
         _ = AppServiceFactory.DnsHost.StartIfEnabledAsync();
+
+        // 简易 HTTP 文件服务器：只有配置 Enabled=true 才启动；失败不阻断 App。
+        _ = AppServiceFactory.FileServerHost.StartIfEnabledAsync();
 
         try
         {

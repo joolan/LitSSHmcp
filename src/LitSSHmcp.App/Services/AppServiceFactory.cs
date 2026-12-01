@@ -82,6 +82,26 @@ public static class AppServiceFactory
     public static void DisposeDnsHost()
         => Interlocked.Exchange(ref _dnsHostService, null)?.Dispose();
 
+    private static FileServerHostService? _fileServerHostService;
+
+    /// <summary>
+    /// 简易 HTTP 文件服务器（进程级单例）：App 启动后按配置自动开启，退出时统一停止。
+    /// 工具箱窗口与后台生命周期共用该实例，避免重复监听同一端口。
+    /// </summary>
+    public static FileServerHostService FileServerHost
+    {
+        get
+        {
+            if (_fileServerHostService is null)
+                Interlocked.CompareExchange(ref _fileServerHostService, new FileServerHostService(), null);
+            return _fileServerHostService!;
+        }
+    }
+
+    /// <summary>App 退出时停止文件服务器并释放 HTTP 监听端口。</summary>
+    public static void DisposeFileServerHost()
+        => Interlocked.Exchange(ref _fileServerHostService, null)?.Dispose();
+
     private static RemoteDesktopService? _remoteDesktopService;
 
     /// <summary>

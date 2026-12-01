@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>LitSSH 文件服务器</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">LS</div>
+      <div class="brand-text">
+        <h1 id="root-name">文件服务器</h1>
+        <p id="server-url" class="muted"></p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span id="auth-state" class="pill">只读</span>
+      <button id="btn-logout" class="btn ghost hidden" type="button">退出登录</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="toolbar">
+      <nav id="breadcrumb" class="breadcrumb" aria-label="路径"></nav>
+      <div class="toolbar-actions">
+        <input id="search" class="input search" type="search" placeholder="筛选当前目录…" autocomplete="off">
+        <button id="btn-refresh" class="btn" type="button">刷新</button>
+        <button id="btn-enable-upload" class="btn primary hidden" type="button"
+                title="输入上传口令后即可上传文件">开启上传</button>
+        <button id="btn-upload-file" class="btn primary hidden" type="button">上传文件</button>
+        <button id="btn-upload-folder" class="btn hidden" type="button">上传文件夹</button>
+        <button id="btn-download-selected" class="btn hidden" type="button">下载所选 (ZIP)</button>
+        <button id="btn-download-files" class="btn ghost hidden" type="button">逐个下载</button>
+      </div>
+    </section>
+
+    <section class="table-wrap">
+      <table class="file-table" id="file-table">
+        <thead>
+          <tr>
+            <th class="col-check"><input id="select-all" type="checkbox" aria-label="全选"></th>
+            <th class="col-name sortable" data-sort="name">名称</th>
+            <th class="col-size sortable" data-sort="size">大小</th>
+            <th class="col-time sortable" data-sort="modified">修改时间</th>
+            <th class="col-action">操作</th>
+          </tr>
+        </thead>
+        <tbody id="file-body"></tbody>
+      </table>
+      <div id="empty" class="empty hidden">此目录为空</div>
+      <div id="loading" class="empty hidden">正在加载…</div>
+    </section>
+
+    <section id="upload-panel" class="upload-panel hidden">
+      <div class="upload-head">
+        <strong>上传队列</strong>
+        <button id="btn-upload-clear" class="btn ghost" type="button">清空已完成</button>
+      </div>
+      <div id="upload-list" class="upload-list"></div>
+    </section>
+  </main>
+
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-card">
+      <div class="drop-icon" aria-hidden="true">⇩</div>
+      <strong>松开以上传</strong>
+      <span class="muted">支持文件与文件夹（文件夹会自动保留子目录）</span>
+    </div>
+  </div>
+
+  <div id="login-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="login-title">
+    <div class="modal-card">
+      <h2 id="login-title">开启上传</h2>
+      <p class="muted">输入上传口令即可上传；口令只保护上传，浏览与下载保持匿名。</p>
+      <form id="login-form">
+        <input id="password" class="input" type="password" placeholder="上传口令"
+               autocomplete="current-password" required>
+        <p id="login-error" class="error hidden"></p>
+        <div class="modal-actions">
+          <button type="button" id="btn-login-cancel" class="btn ghost">取消</button>
+          <button type="submit" class="btn primary">开启上传</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <input id="file-input" type="file" multiple hidden>
+  <input id="folder-input" type="file" multiple webkitdirectory hidden>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

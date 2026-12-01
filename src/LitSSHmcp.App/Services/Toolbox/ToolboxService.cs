@@ -18,6 +18,7 @@ public sealed class ToolboxService
     private static readonly Guid ProxyBuiltinId = Guid.Parse("1B3D5F70-9C2E-4B4D-8F6A-0E1C3D5B7A92");
     private static readonly Guid EnvironmentBuiltinId = Guid.Parse("2C4E6A81-0D3F-4C5E-9A7B-1F2D4E6C8B03");
     private static readonly Guid DnsBuiltinId = Guid.Parse("3D5F7B92-1E4A-4D6F-8B8C-2A3E5F7D9C14");
+    private static readonly Guid FileServerBuiltinId = Guid.Parse("4E6A8C03-2F5B-4E70-9C9D-3B4F6A8E0D25");
 
     private readonly ToolboxStore _store;
     private readonly ToolboxLauncher _launcher;
@@ -81,6 +82,8 @@ public sealed class ToolboxService
             "查看、编辑用户/系统环境变量，支持备份恢复、PATH 校验与立即通知系统", order + 100);
         changed |= EnsureBuiltin("dns-server", DnsBuiltinId, "轻量 DNS 服务器",
             "临时为局域网提供 DNS 转发与缓存，支持本地记录、黑白名单、客户端 ACL 与临时到期", order + 110);
+        changed |= EnsureBuiltin("file-server", FileServerBuiltinId, "简易 HTTP 文件服务器",
+            "让局域网设备用浏览器浏览、下载、ZIP 与上传指定目录，支持口令与临时到期", order + 120);
 
         if (changed)
             await PersistAsync();

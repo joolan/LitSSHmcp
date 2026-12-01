@@ -53,6 +53,8 @@ public static class BackupItemCatalog
             "HTTP/SOCKS5 监听、账号与访问策略", "http-socks-proxy.json"),
         FileItem("dns-config", "轻量 DNS dns-server.json",
             "DNS 监听、上游、本地记录、缓存与黑白名单", "dns-server.json"),
+        FileItem("file-server-config", "HTTP 文件服务器 file-server.json",
+            "监听、根目录、权限、上传与 ZIP 策略", "file-server.json"),
         SqliteItem("agent-db", "AI 会话 / 记忆 agent.db", "会话、消息、记忆与队列", "agent.db"),
         SqliteItem("audit-db", "审计 audit.db", "命令审计与哈希链", "audit.db"),
         SqliteItem("snapshot-db", "快照 snapshots.db", "服务器快照与历史", "snapshots.db"),

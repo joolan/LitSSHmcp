@@ -25,6 +25,7 @@ public partial class ToolboxView : UserControl
     private WakeOnLanToolWindow? _wakeOnLanWindow;
     private ProxyToolWindow? _proxyWindow;
     private DnsToolWindow? _dnsWindow;
+    private FileServerToolWindow? _fileServerWindow;
     private EnvironmentVariablesWindow? _environmentVariablesWindow;
     private ToolboxItemViewModel? _dragItem;
     private ToolboxItemViewModel? _dropTarget;
@@ -237,6 +238,18 @@ public partial class ToolboxView : UserControl
             _dnsWindow = new DnsToolWindow { Owner = Window.GetWindow(this) };
             _dnsWindow.Closed += (_, _) => _dnsWindow = null;
             _dnsWindow.Show();
+        }
+        if (string.Equals(id, "file-server", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_fileServerWindow is { IsLoaded: true })
+            {
+                _fileServerWindow.Activate();
+                return;
+            }
+
+            _fileServerWindow = new FileServerToolWindow { Owner = Window.GetWindow(this) };
+            _fileServerWindow.Closed += (_, _) => _fileServerWindow = null;
+            _fileServerWindow.Show();
         }
         if (string.Equals(id, "environment-variables", StringComparison.OrdinalIgnoreCase))
         {

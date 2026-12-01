@@ -1,0 +1,526 @@
+<ui:FluentWindow x:Class="LitSSHmcp.App.Views.Tools.FileServerToolWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="简易 HTTP 文件服务器" Height="880" Width="1160" MinHeight="660" MinWidth="960"
+        WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="简易 HTTP 文件服务器"/>
+
+        <Grid Grid.Row="1" Margin="12,4,12,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="StatusTitle" Text="文件服务器未启动" FontWeight="SemiBold"
+                                   FontSize="{DynamicResource AppFontSizeSubtitle}"/>
+                        <TextBlock x:Name="StatusDetail" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                        <TextBlock x:Name="StatusError" Margin="0,3,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource AppDangerBrush}" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button x:Name="CopyAddressButton" Content="复制地址" Padding="12,4" Margin="0,0,8,0"
+                                   Click="OnCopyAddress"/>
+                        <ui:Button x:Name="OpenBrowserButton" Content="打开网页" Padding="12,4" Margin="0,0,8,0"
+                                   Click="OnOpenBrowser"/>
+                        <ui:Button x:Name="StartButton" Content="启动服务" Appearance="Primary"
+                                   Padding="16,4" Margin="0,0,8,0" Click="OnStart"/>
+                        <ui:Button x:Name="StopButton" Content="停止" Padding="16,4" Margin="0,0,8,0"
+                                   Click="OnStop" IsEnabled="False"/>
+                        <ui:Button Content="保存设置" Padding="14,4" Margin="0,0,8,0" Click="OnSave"
+                                   ToolTip="保存所有页面的设置；运行中会尽量热更新"/>
+                        <ui:Button Content="打开配置目录" Padding="12,4" Click="OnOpenConfigFolder"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <TabControl Grid.Row="1" x:Name="MainTabs" SelectionChanged="OnTabChanged">
+                <TabItem Header="基本">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,8,2,2">
+                        <StackPanel>
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="监听与根目录" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="110"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="110"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="监听地址" VerticalAlignment="Center"/>
+                                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="BindAddressBox" Height="34"
+                                                  Margin="0,4,12,4" IsEditable="True"
+                                                  DisplayMemberPath="Display" SelectedValuePath="Value"
+                                                  VerticalContentAlignment="Center" Padding="8,0"
+                                                  ToolTip="127.0.0.1 只允许本机；0.0.0.0 或局域网 IP 允许局域网设备访问"/>
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="端口" VerticalAlignment="Center"/>
+                                        <TextBox Grid.Row="0" Grid.Column="3" x:Name="PortBox" Height="34"
+                                                 Margin="0,4,0,4" VerticalContentAlignment="Center" Padding="8,0"
+                                                 ToolTip="默认 8088；避开代理 8888/1080 与 DNS 53"/>
+
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="根目录" VerticalAlignment="Center"/>
+                                        <Grid Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,4,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="RootDirectoryBox" Height="34" Padding="8,0"
+                                                     VerticalContentAlignment="Center"
+                                                     ToolTip="只共享该目录及其子目录，路径穿越会被拒绝"/>
+                                            <ui:Button Grid.Column="1" Content="浏览…" Padding="12,4" Margin="8,0,0,0"
+                                                       Click="OnBrowseRoot"/>
+                                        </Grid>
+
+                                        <CheckBox Grid.Row="2" Grid.Column="1" x:Name="EnabledCheck"
+                                                  Content="随 App 启动自动开启" Margin="0,8,12,2"/>
+                                        <StackPanel Grid.Row="2" Grid.Column="3" Orientation="Horizontal" Margin="0,8,0,2">
+                                            <TextBlock Text="临时开启" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBox x:Name="TemporaryBox" Width="64" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="分钟（0=不自动关）" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                                       FontSize="{DynamicResource AppFontSizeCaption}"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Margin="0,8,0,4" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="默认仅允许回环与私有网段客户端；临时开启到期后自动停止。App 退出或 Windows 重启会停止服务。"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                        <CheckBox x:Name="AllowPublicCheck" VerticalAlignment="Center"
+                                                  Content="允许公网客户端（危险）"/>
+                                        <TextBlock VerticalAlignment="Center" Margin="10,0,0,0"
+                                                   Foreground="{DynamicResource AppDangerBrush}"
+                                                   FontSize="{DynamicResource AppFontSizeCaption}"
+                                                   Text="仅在明确知道风险时开启；建议配合客户端白名单与防火墙。"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="客户端白名单" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock Text="每行一个 IP 或 CIDR；留空时按上面的默认策略（回环 + 私有网段）。非空时优先于“允许公网客户端”。"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"/>
+                                    <TextBox x:Name="AllowedClientsBox" Height="72" Margin="0,6,0,0"
+                                             AcceptsReturn="True" TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto" Padding="8,6"
+                                             ToolTip="例如 192.168.1.0/24 或 192.168.1.50"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="浏览与下载" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <CheckBox x:Name="AllowDownloadCheck" Content="允许浏览和下载" IsChecked="True"
+                                                  Margin="0,0,22,0"/>
+                                        <CheckBox x:Name="AllowFolderZipCheck" Content="允许文件夹 ZIP 下载"
+                                                  IsChecked="True" Margin="0,0,22,0"/>
+                                        <CheckBox x:Name="ShowHiddenCheck" Content="显示隐藏/系统文件"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <TextBlock Text="文件夹默认下载方式" VerticalAlignment="Center"
+                                                   Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="FolderDownloadModeBox" Width="240" Height="32"
+                                                  VerticalContentAlignment="Center" Padding="8,0">
+                                            <ComboBoxItem Content="ZIP 压缩包（推荐，支持多层目录）" Tag="zip"/>
+                                            <ComboBoxItem Content="逐个下载当前层文件" Tag="files"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="ZIP 在浏览器下载时流式生成，不落临时文件；条目数或原始大小超过提示阈值时只提醒，不阻断。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="上传" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <CheckBox x:Name="AllowUploadCheck" Content="允许上传" Margin="0,0,22,0"
+                                                  Click="OnUploadOptionChanged"/>
+                                        <CheckBox x:Name="AllowAnonymousUploadCheck"
+                                                  Content="允许匿名上传（无口令，危险）" Margin="0,0,22,0"
+                                                  Click="OnUploadOptionChanged"/>
+                                        <CheckBox x:Name="AllowOverwriteCheck" Content="允许覆盖同名文件"/>
+                                    </StackPanel>
+                                    <Grid Margin="0,10,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="单文件上限" VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,16,0">
+                                            <TextBox x:Name="MaxUploadMbBox" Width="90" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="MB" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="同时上传" VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                            <TextBox x:Name="MaxConcurrentUploadsBox" Width="70" Height="30"
+                                                     Padding="6,0" VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="个" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="同名文件默认自动重命名，不覆盖；上传先写入根目录下的 .litssh-tmp 临时目录，完成后才移动到目标位置。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock Text="上传口令" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="PasswordStatusText" TextWrapping="Wrap" Margin="0,0,0,8"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="尚未设置上传口令。"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <PasswordBox x:Name="NewPasswordBox" Width="190" Height="32" Padding="8,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,8,0"/>
+                                        <PasswordBox x:Name="ConfirmPasswordBox" Width="190" Height="32" Padding="8,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,8,0"/>
+                                        <ui:Button Content="设置口令" Padding="14,4" Margin="0,0,6,0"
+                                                   Click="OnSetPassword"/>
+                                        <ui:Button Content="清除口令" Padding="14,4" Click="OnClearPassword"/>
+                                    </StackPanel>
+                                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="口令只保护上传操作，浏览和下载保持匿名；口令使用 PBKDF2-SHA256 加盐存储，不保存明文。修改口令会注销所有已登录的浏览器会话。"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem Header="权限">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,8,2,2">
+                        <StackPanel>
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="Windows URL ACL 与防火墙" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="监听 0.0.0.0 或局域网 IP 时，需要一次性管理员授权 URL ACL，HttpListener 才能占用端口；同时建议放行 private 配置文件的入站 TCP 端口。仅监听 127.0.0.1 时不需要。"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,6">
+                                        <ui:Button Content="授权并放行" Padding="12,4" Margin="0,0,6,0"
+                                                   Click="OnAddSecurity"/>
+                                        <ui:Button Content="删除授权/规则" Padding="12,4" Margin="0,0,6,0"
+                                                   Click="OnRemoveSecurity"/>
+                                        <ui:Button Content="检测状态" Padding="12,4" Margin="0,0,6,0"
+                                                   Click="OnCheckSecurity"/>
+                                        <ui:Button Content="复制命令" Padding="12,4" Click="OnCopySecurity"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="SecurityStatusText" Margin="0,0,0,6" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                    <TextBox x:Name="SecurityCommandsBox" IsReadOnly="True" Height="118"
+                                             AcceptsReturn="True" TextWrapping="NoWrap"
+                                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                             FontFamily="{DynamicResource AppFontMonoFamily}"
+                                             FontSize="{DynamicResource AppFontSizeCaption}" Padding="8,6"/>
+                                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="端口变化后需要重新授权。URL ACL 只授予当前 Windows 用户，换用户运行 App 时需要重新执行。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="浏览器会话" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="上传登录会话只保存在内存，绑定客户端 IP，默认 8 小时；App 重启、服务停止或修改口令都会立即失效。"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <ui:Button Content="注销所有上传会话" Padding="12,4"
+                                                   Click="OnResetSessions"/>
+                                        <TextBlock x:Name="SessionHint" VerticalAlignment="Center" Margin="10,0,0,0"
+                                                   Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                                   FontSize="{DynamicResource AppFontSizeCaption}"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock Text="权限边界" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="v1 只提供浏览、下载、ZIP 与上传，不提供删除、重命名或新建目录。所有请求都限制在根目录内：拒绝 ..、盘符、UNC、NTFS 数据流、保留设备名、结尾点/空格与重解析点（符号链接/目录联接）。"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem Header="安全">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,8,2,2">
+                        <StackPanel>
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="会话与并发" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="登录会话" VerticalAlignment="Center"
+                                                   Margin="0,0,6,6"/>
+                                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,16,6">
+                                            <TextBox x:Name="SessionMinutesBox" Width="90" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="分钟" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="最大并发请求" VerticalAlignment="Center"
+                                                   Margin="0,0,6,6"/>
+                                        <TextBox Grid.Row="0" Grid.Column="3" x:Name="MaxConcurrentRequestsBox"
+                                                 Width="90" Height="30" Padding="6,0"
+                                                 VerticalContentAlignment="Center" Margin="0,0,0,6"/>
+
+                                        <CheckBox Grid.Row="1" Grid.Column="1" x:Name="LogRequestsCheck"
+                                                  Content="记录最近请求日志（仅内存，不落盘）" IsChecked="True"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="登录失败限制" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="失败次数" VerticalAlignment="Center"
+                                                   Margin="0,0,6,6"/>
+                                        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Margin="0,0,16,6">
+                                            <TextBox x:Name="AuthFailureLimitBox" Width="80" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="次（0=关闭）" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="统计窗口" VerticalAlignment="Center"
+                                                   Margin="0,0,6,6"/>
+                                        <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Margin="0,0,0,6">
+                                            <TextBox x:Name="AuthFailureWindowBox" Width="80" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="秒" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="封禁时长" VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
+                                            <TextBox x:Name="AuthFailureBlockBox" Width="80" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="秒" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="按客户端 IP 统计；达到失败次数后临时拒绝该 IP 的登录尝试。上传接口同时校验 CSRF token 与同源 Origin/Host。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock Text="ZIP 提示阈值" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="条目数" VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,16,0">
+                                            <TextBox x:Name="ZipWarnEntriesBox" Width="100" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="个（0=不提示）" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="原始大小" VerticalAlignment="Center"
+                                                   Margin="0,0,6,0"/>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                            <TextBox x:Name="ZipWarnGbBox" Width="90" Height="30" Padding="6,0"
+                                                     VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+                                            <TextBlock Text="GB" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               FontSize="{DynamicResource AppFontSizeCaption}"
+                                               Text="阈值只用于在下载前提醒浏览器，不会阻断 ZIP 生成。"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+
+                <TabItem Header="日志">
+                    <Grid Margin="2,8,2,2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Style="{DynamicResource CardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <DockPanel Grid.Row="0" LastChildFill="False">
+                                    <TextBlock DockPanel.Dock="Left" Text="只保留最近 500 条；默认仅内存，不落盘，不记录口令与上传内容。"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <CheckBox x:Name="LogPauseCheck" Content="暂停刷新"
+                                                  VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <ui:Button Content="刷新" Padding="12,4" Margin="0,0,6,0" Click="OnRefreshLogs"/>
+                                        <ui:Button Content="导出 CSV" Padding="12,4" Margin="0,0,6,0"
+                                                   Click="OnExportLogs"/>
+                                        <ui:Button Content="复制" Padding="12,4" Margin="0,0,6,0" Click="OnCopyLogs"/>
+                                        <ui:Button Content="清空" Padding="12,4" Click="OnClearLogs"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <TextBlock Text="筛选" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <ComboBox x:Name="LogFilterBox" Width="140" Height="30"
+                                              VerticalContentAlignment="Center" Padding="8,0"
+                                              SelectedIndex="0" SelectionChanged="OnLogFilterChanged">
+                                        <ComboBoxItem Content="全部" Tag=""/>
+                                        <ComboBoxItem Content="成功" Tag="ok"/>
+                                        <ComboBoxItem Content="失败" Tag="fail"/>
+                                        <ComboBoxItem Content="系统" Tag="system"/>
+                                    </ComboBox>
+                                    <TextBox x:Name="LogSearchBox" Width="300" Height="30" Margin="8,0,0,0"
+                                             Padding="8,0" VerticalContentAlignment="Center"
+                                             TextChanged="OnLogSearchChanged"
+                                             ToolTip="按客户端、路径或说明筛选"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <DataGrid Grid.Row="1" x:Name="LogGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                                  SelectionMode="Single" SelectionUnit="FullRow" HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal" CanUserAddRows="False" CanUserDeleteRows="False"
+                                  RowHeight="28">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="时间" Binding="{Binding Timestamp, StringFormat=HH:mm:ss}" Width="80"/>
+                                <DataGridTextColumn Header="客户端" Binding="{Binding Client}" Width="130"/>
+                                <DataGridTextColumn Header="方法" Binding="{Binding Method}" Width="70"/>
+                                <DataGridTextColumn Header="路径" Binding="{Binding Path}" Width="*"/>
+                                <DataGridTextColumn Header="状态" Binding="{Binding Status}" Width="60"/>
+                                <DataGridTextColumn Header="字节" Binding="{Binding Bytes}" Width="90"/>
+                                <DataGridTextColumn Header="耗时(ms)" Binding="{Binding DurationMs}" Width="80"/>
+                                <DataGridTextColumn Header="说明" Binding="{Binding Note}" Width="220"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </TabItem>
+
+                <TabItem Header="关于">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2,8,2,2">
+                        <StackPanel>
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="14,12" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="简易 HTTP 文件服务器" FontWeight="SemiBold"
+                                               FontSize="{DynamicResource AppFontSizeSubtitle}" Margin="0,0,0,6"/>
+                                    <TextBlock TextWrapping="Wrap" LineHeight="22"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="让同一局域网的手机、平板或其他电脑用浏览器查看、下载和上传本机指定目录的文件。基于 Windows 自带的 HttpListener（HTTP.sys），不引入额外运行时，发布包体积基本不变。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="14,12" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="设计边界" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <TextBlock TextWrapping="Wrap" LineHeight="22"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="• v1 只支持浏览、下载、文件夹 ZIP 与上传，不提供删除、重命名、新建目录。&#10;• 默认匿名只读；上传默认关闭，开启后默认需要单一口令。&#10;• 不使用 HTTPS；请只在可信局域网内临时开启。&#10;• 服务随 App 运行，退出 App、休眠或重启 Windows 都会停止。"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="14,12" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="当前配置" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <TextBlock x:Name="AboutEndpointText" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="AboutRootText" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="AboutConfigText" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="AboutPasswordText" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{DynamicResource CardBorderStyle}" Padding="14,12">
+                                <StackPanel>
+                                    <TextBlock Text="安全建议" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <TextBlock TextWrapping="Wrap" LineHeight="22"
+                                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                               Text="• 只共享确实需要给他人访问的目录，不要直接共享整个磁盘或用户目录。&#10;• 上传口令请使用较长的随机口令，并与 Windows 登录密码不同。&#10;• 使用完及时停止服务或缩短临时开启时间。&#10;• 防火墙只放行 private 配置文件，不要在公共网络配置文件上开放端口。"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <DockPanel Grid.Row="2" Margin="14,0,14,12" LastChildFill="False">
+            <TextBlock x:Name="FooterStatus" DockPanel.Dock="Left" VerticalAlignment="Center"
+                       Foreground="{DynamicResource AppTextSecondaryBrush}" TextWrapping="Wrap"
+                       MaxWidth="780"/>
+            <TextBlock x:Name="FooterVersion" DockPanel.Dock="Right" VerticalAlignment="Center"
+                       Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

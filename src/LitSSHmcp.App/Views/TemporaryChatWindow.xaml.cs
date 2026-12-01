@@ -28,6 +28,18 @@ public partial class TemporaryChatWindow : FluentWindow
         Closed += async (_, _) => await _vm.DisposeAsync();
     }
 
+    /// <summary>用户消息改为只读 TextBox 后转发滚轮给聊天区，避免停在文字上无法滚动。</summary>
+    private void OnSelectableTextPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled) return;
+        e.Handled = true;
+        ChatScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = UIElement.MouseWheelEvent,
+            Source = ChatScroll
+        });
+    }
+
     /// <summary>把初始文本填入输入框（不自动发送）。</summary>
     public void Prefill(string text)
     {

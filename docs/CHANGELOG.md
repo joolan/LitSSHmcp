@@ -25,6 +25,13 @@
 
 - **在线文件编辑器支持 shell 脚本语法高亮**：`RemoteFileEditorWindow.ConfigLanguageFor` 增加 `.sh` / `.bash` / `.zsh` / `.ksh` → `bash` 映射，复用 `ConfigSyntaxTransformer` + `SyntaxHighlighter` 的现有 bash 能力（关键字/命令/字符串/数字/`#` 注释着色）。AvalonEdit 6.3 内置 22 种高亮定义不含 Bash/Shell，此前这些扩展名落到 `GetDefinitionByExtension` 返回 `null`、无着色；其余扩展名路由不变。新增 `RemoteFileEditorTests` 3 项；构建 0 警告 0 错误，串行全量 3019 项全过。
 
+- **终端 AI 助手测试反馈优化（2026-12-01）**：来自第三方测试反馈，评估见 `maybe-to/2026-12-01-终端AI助手测试反馈优化评估.md`。
+  - **用户指令可选中复制**：`TerminalAiDrawer.xaml` / `DatasourceAiDrawer.xaml` / `TemporaryChatWindow.xaml` 的用户消息从 `TextBlock` 改为只读 `TextBox`（`IsReadOnly` + `IsInactiveSelectionHighlightEnabled`），三处 code-behind 配套 `PreviewMouseWheel` 转发到 `ChatScroll`，避免停在文字上滚轮失效。
+  - **切模型保留上下文**：`TerminalAiViewModel.SelectedProvider` 不再清空 session/Turns；导出旧 messages（剔除 System）与滚动摘要，由 `EnsureSession` 传给新 `AgentSession` 并 `RestoreSummary`；显式「新对话」仍清空 pending 状态。状态提示改为「上下文已保留」。
+  - **跑偏防护（补漏洞 + 目标锚定）**：`WrapUntrustedToolOutput` 覆盖 `spill_*`（回读外部工具结果）；终端尾部上下文用 `<untrusted_output>` 结构化包裹并转义伪造标签；`AddWorkingMemoryContext` 每轮以独立 User 消息复述当前 Goal，走临时上下文机制轮末自动清理，不动 System 前缀（保提示词缓存）。
+  - **验证**：新增 `TerminalAiFeedbackHardeningTests` 3 项 + `TerminalAiFeedbackUiTests` 9 项；全量构建 0 警告 0 错误，串行全量 3016 项全过。
+  - **已知限制（暂缓）**：`git log` 触发 less 分页器仍走 60s 超时（用户决策先不改 env）；JSON-RPC 首行回显反馈经确认属多复制内容，忽略；工作记忆事实隔离与主动边界检测未实施。
+
 - **SQLite 远程 SSH 文件（第一期只读）**：数据源新增 `sqliteLocation`（`LocalFile` / `RemoteSsh`）、`remoteServerId`、`remotePath`、可选 `remoteSqlite3Path`；远程模式通过 `ISshService` 在目标机执行 `sqlite3`（要求 3.33+ `-json`；路径留空使用 PATH，多版本环境可指定独立高版本），SQL 作为 `sqlite3` 参数直接执行（与手工命令一致，每次查询一条 SSH 命令），使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，不下载整库。新增 `IRemoteSqliteExecutor` / `RemoteSqliteExecutor`，`SqliteDriver` 的本机与远程分支共用对象浏览、视图定义、执行计划与诊断；远程写统一拒绝，MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`。安全加固：硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA；远程路径固定、扩展名校验；MCP 授权目标同时校验 `ds:<id>` 与 `ssh:<serverId>`；数据源编辑页支持本机/远程切换、SSH 服务器与远程路径，远程强制只读；远程表/视图/列/索引/外键/视图定义使用 30 秒短 TTL 缓存，工作台「刷新对象」清空缓存，降低 SSH 命令频率与目标限流压力。测试新增 `RemoteSqliteExecutorTests`（25 项）与 `SqliteMetadataCacheTests`（2 项）并同步配置/工具/安全文档。
 
 - **SQL Server 数据源正式接入（SQLite / SQL Server 扩展第 3 批）**：来自 `maybe-to/2026-11-29-SQLite与SQLServer数据源扩展评估.md` §7 阶段 2 之后；复用第 2 批方言基础设施，桌面 AI 与 MCP 通用 SQL 工具同步放开。

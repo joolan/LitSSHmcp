@@ -50,6 +50,21 @@ public partial class TerminalAiDrawer : UserControl
                 new RequestBringIntoViewEventHandler((_, e) => e.Handled = true));
     }
 
+    /// <summary>
+    /// 用户指令改为可选中复制的只读 TextBox 后，TextBox 会截获滚轮；转发给聊天区，
+    /// 保证鼠标停在指令文字上也能正常滚动对话。
+    /// </summary>
+    private void OnSelectableTextPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled) return;
+        e.Handled = true;
+        ChatScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = UIElement.MouseWheelEvent,
+            Source = ChatScroll
+        });
+    }
+
     private void Hook()
     {
         Detach();

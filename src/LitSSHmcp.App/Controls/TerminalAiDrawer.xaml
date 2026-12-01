@@ -119,7 +119,19 @@
                         <Border Style="{DynamicResource CardBorderStyle}" Padding="10,8" Margin="0,0,0,8">
                             <StackPanel>
                                 <DockPanel>
-                                    <TextBlock Text="{Binding UserText}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                    <!-- 只读 TextBox：支持鼠标选中部分指令文字复制（TextBlock 原生不可选）。
+                                         配套 PreviewMouseWheel 转发见 TerminalAiDrawer.xaml.cs。 -->
+                                    <TextBox Text="{Binding UserText, Mode=OneWay}" TextWrapping="Wrap"
+                                             AcceptsReturn="True" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                             IsInactiveSelectionHighlightEnabled="True" IsTabStop="False"
+                                             Style="{x:Null}" FocusVisualStyle="{x:Null}"
+                                             BorderThickness="0" Background="Transparent" Padding="0"
+                                             MinHeight="0" MinWidth="0" VerticalContentAlignment="Top"
+                                             FontWeight="SemiBold"
+                                             Foreground="{DynamicResource AppTextPrimaryBrush}"
+                                             FontFamily="{DynamicResource AppFontUiFamily}"
+                                             SpellCheck.IsEnabled="False"
+                                             PreviewMouseWheel="OnSelectableTextPreviewMouseWheel"/>
                                     <TextBlock Text="{Binding UserTime}" DockPanel.Dock="Right" Margin="8,0,0,0"
                                                Foreground="{DynamicResource AppTextTertiaryBrush}"
                                                FontSize="{DynamicResource AppFontSizeMicro}"/>

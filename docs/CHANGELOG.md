@@ -2,9 +2,13 @@
 
 本项目的所有重要变更都记录在此文件。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.8.1] - 2026-12-10
 
 ### 新增
+
+- **SFTP 传输队列暂停 / 取消**：传输队列支持「暂停队列 / 继续队列」、取消全部和逐项取消。暂停时当前文件会继续传完、不再开始新任务；排队中的任务可直接取消，正在传输的任务会请求取消并尽快停止。队列项新增取消按钮，窗口关闭时自动取消未完成任务。
+- **在线编辑器历史备份删除**：文件历史备份窗口支持多选备份后永久删除（删除前确认），服务端会校验备份路径必须位于当前文件的 `~/.litssh-backups/<hash>/` 目录内，避免误删其它文件。
+- **轻量 DNS 服务器（工具箱）**：在 App 所在电脑临时提供转发型 DNS，供局域网或本机排障使用。支持 UDP/TCP 53（可改）、多上游顺序重试、UDP 截断回退 TCP、正向/负向缓存与 serve-stale、本地 A/AAAA/CNAME/PTR（`*.lab` 通配）、客户端 IP/CIDR 白名单、域名黑白名单、ANY 拒绝、在途/QPS 上限和最近 2000 条内存查询日志。本地记录提供独立编辑窗口与 hosts 格式导入/导出；支持规则测试（判断命中黑/白名单、本地记录或缓存）、一键清空缓存与命中率显示、查询日志筛选/暂停/CSV 导出，以及上游延迟探测。支持相同域名并发查询合并（single-flight）、上游 UDP/TCP 连接复用，以及可选 RRL（仅 UDP，按客户端网段 + 域名 + 类型限速，超限返回截断）。默认只监听 `127.0.0.1`、仅允许回环与私有网段客户端、临时 120 分钟后自动停止；配置独立保存为 `dns-server.json`，纳入存储占用统计与定时备份。窗口提供防火墙状态检测、复制 `netsh` 命令和 UAC 自动添加/删除规则。DNS 随 App 进程运行，退出 App、休眠或 Windows 重启会停止解析，建议仅临时/小团队使用并保留备用 DNS；不做递归、权威区、DNSSEC 验证、DHCP 或 DoH/DoT。
 
 - **配置导入/导出：明文导出闸门 + 明文导入**：新增「导出明文配置…」与「导入明文配置…」，用于跨机迁移等确需明文凭据的场景。
   - **闸门**：点击后先用严格配置读取确认已设置解锁密码（配置损坏时拒绝，避免 fail-open），随后开始 24 小时连续运行倒计时；满 24 小时进入 30 分钟窗口期，窗口内每次导出都要重新输入并校验解锁密码。连续 5 次错误、窗口到期或退出程序都会重置，必须重新点击并再等 24 小时。倒计时纯内存、进程级单例，不写磁盘；以 `Environment.TickCount64` 单调时钟计时（改系统时间无效、睡眠期间继续累计），以 `Stopwatch/QPC` 做倒退检测。
@@ -211,31 +215,14 @@
 - **召回遥测**：新增 `agent_recall_log`，记录每轮查询、命中 id/分数/键与两类有效阈值（含零命中）；回合收尾按「助手回答是否提到命中 key」「用户是否在纠正上一轮结论」回填 Referenced / Corrected，为阈值校准与噪声清理提供依据。
 - **golden set 回归门禁**：新增 `Fixtures/recall-golden.json`（34 条真实会话 query + 10 条边界 case）与 `MemoryRecallGoldenSetTests`，用确定性主题向量做门禁：Recall ≥ 0.80、MRR ≥ 0.50。
 
-### 修复
+### 变更
 
-- **SQL 过滤可被注释与 LOAD_FILE 绕过（GitHub issue #6）**：规则此前只对字面量、`--` 与 `/* */` 做清洗，MySQL 的 `#` 行注释会让 `REPLACE #↵INTO` / `SET #↵PASSWORD` 被判为 `Allowed` 而无审批直接执行；`/*!50000 DROP TABLE …*/` 整段被折叠成空白反而放行（比 v1.8.0 更糟）；`\bload\s+file\s*\(` 匹配不到下划线形式 `LOAD_FILE('/etc/hostname')`。现在归一化统一处理 `--` / `#` / `/* */` 注释，版本注释（`/*!…*/`、`/*M!…*/`）只去标记并保留 body 参与匹配，LOAD_FILE 正则改为 `\bload[_\s]+file\s*\(`；同时修正 `GetFirstKeyword` 在注释折叠后留下前导空格时返回空串、导致合法语句（`/*!80000 SELECT 1*/`）被误判 Blocked 的问题。新增 `SqlFilterIssue6Tests` 覆盖 issue 全部 payload 与误报基线；Core 项目 1256 项全过。
-
-- **AI 助手输出碎成大量短行**：`MarkdownRenderer` 此前把每个 `\n` 都变成一个独立 Paragraph。模型用单换行排版（或在思考过程里逐句换行）时，`**13` / `%**（99` 这类片段会被拦腰拆成独立行，右侧大片空白。现在按标准 Markdown 语义处理：单换行是段内软换行（空格连写），只有空行或其它块（标题 / 列表 / 表格 / 代码块 / 引用等）才分段；流式与完成后的渲染一致。新增 `MarkdownRendererTests` 3 项；App 项目 886 项全过。
-
-- **Windows 锁屏回来后，应用锁未解锁时 SSH 终端仍能输入**：应用锁窗口此前只对 `MainWindow` 做模态，`SshSessionWindow` 是独立无 Owner 窗口，可从任务栏激活；若锁屏前终端输入宿主持有焦点，激活后键盘事件会继续发往 SSH 会话。现在锁窗口出现即进入全局闸门：其余顶层窗口全部禁用并置顶锁窗口，锁定期间新建的窗口也会被禁用；`TerminalView` 的键盘 / IME / 粘贴 / 清屏 / 鼠标转发入口统一检查 `AppLockGate.IsLocked`，解锁后自动恢复。新增 `AppLockGateTests` 3 项（含闸门与源码守门）；App 项目 883 项全过。
-
-- **明文导入选择“先备份”后看不到备份位置**：原实现先把 `StatusMessage` 写成备份路径，随后又被「已导入明文配置」覆盖，界面只剩导入成功提示，用户不知道备份文件在哪。现在备份路径会写进最终状态消息（`已导入明文配置: …；备份: …`），并在导入成功后弹窗明确列出备份文件完整路径；即使导入失败或文件内容无效，也提示「备份已保留: …」。`ConfigTransferView` 的状态栏补 ToolTip，长路径被截断时悬停可看全。新增 `BuildPlaintextImportBackupPath` 与源码守门测试；App 项目 880 项全过。
-
-- **明文导出密码对话框确认无反馈、取消后仍可能导出**：`AppLockPasswordDialog.SubmitAsync` 在成功路径仍处于 `_busy=true` 时调用 `Close()`，而 `Closing` 守卫 `if (_busy) e.Cancel = true` 把主动关闭也拦下——点「验证」看似无反应，但 `_success`/`EnteredPassword` 已写入；随后点「取消」或标题栏关闭按钮时 `_busy` 已归零，窗口关闭并返回已接受状态，导致出现保存对话框。现在增加 `_accepted` 标记，成功路径主动关闭不受 busy 守卫拦截，取消/关闭路径仍保持未接受；同时 `ConfigTransferViewModel` 在密码校验通过后明确提示「解锁密码验证成功，请选择保存位置。」，失败仍由闸门计数并提示剩余次数。新增源码守门测试；App 项目 880 项全过。
-
-- **工具纠偏提示破坏 tool_calls/tool 结果配对（provider 400）**：本地工具达到 40 次、重复调用、任务轮询等场景原先会在 `assistant(tool_calls)` 与 `tool` 结果之间直接插入一条 User 提示，OpenAI 兼容 provider 会拒绝：`Messages with role 'tool' must be a response to a preceding message with 'tool_calls'`。现在先收集这些提示，等本轮所有 tool 结果回填后再追加；新增 40 轮本地工具回归用例，断言每条 tool 消息都能找到紧邻的 assistant 调用。
-
-- **4xx/429 错误提示无法定位原因**：此前 `ChatErrorClassifier` 对 400/404/422 只显示「请求被拒(4xx)：检查模型名/参数是否正确」，把上下文超限、工具消息格式、provider 并发限制等完全不同的原因混在一起。现在附加 provider 响应体（截断到 300 字，不含请求体/凭据）；识别到 `context length` / `too many tokens` / `prompt is too long` 等文案时直接提示「上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型」。429 也会附带响应体，便于区分限流与请求内容问题。少数网关把并发/频率限制返回成 400：仅当响应体明确包含 `concurrent` / `too many requests` / `rate limit` / `并发` / `频率` 时才按瞬时错误退避重试，普通参数或工具格式 400 仍立即失败。
-
-- **终端 AI 单轮多个工具调用增加 4xx 风险**：终端工具本身串行执行，但模型仍可能在一次回复里生成多个 `tool_calls`；部分 OpenAI 兼容 provider 对多工具调用历史更敏感。终端 AI 系统提示现在明确「每轮只发起一个工具调用，等结果返回后再决定下一步」，与串行执行一致，也减少单次请求体积。
-
-- **CI NuGet 审计导致 restore 失败（NU1902 / NU1903）**：`Microsoft.Data.SqlClient` 7.1.1 传递引入的 `System.Security.Cryptography.Pkcs` 9.0.18（net9/net10）/ 8.0.1（net8）命中 GHSA-846f-f764-76mx（High）与 GHSA-2fmv-rv2c-59x7（Moderate），在 `TreatWarningsAsErrors` 下使 CI restore 直接失败。升级 `Microsoft.Data.SqlClient` 至 7.1.2、`System.Security.Cryptography.ProtectedData` 至 9.0.23，传递解析为已修复的 Pkcs 8.0.2 / 9.0.21，并消除 NU1605 包降级；`dotnet list package --vulnerable --include-transitive` 已无易受攻击包。
-
-- **远程 SQLite 测试连接正常但工作台 0 表**：原实现依赖 SSH 命令 stdin 把 SQL 送给 `sqlite3`，在部分 SSH.NET/sshd 组合下 `sqlite3` 会先看到 EOF 直接退出（退出码 0、无输出），被解析成“成功但 0 行”。现在远程 SQLite 改为**把 SQL 作为 `sqlite3` 参数直接执行**（与手工命令一致），前置 `PRAGMA query_only=ON`，每次查询只发起一条 SSH 命令，既避开 stdin/管道差异，也显著降低目标限流压力。同时 `SshService.ExecuteStreamingAsync` 的 stdin 写入时序也修正，供其他 stdin 场景使用；测试连接会显示表数，工作台远程空表时提示检查 remotePath/权限/WAL。
-
-- **SQL Server 2008 工作台分页语法错误**：双击表预览/生成 SELECT 时不再对 2008(10.x) 生成 `OFFSET … FETCH NEXT`（该语法 2012+ 才支持）。第一页与样本查询统一改用 `TOP (n)`；后续页按服务器主版本号分流：2012+ 继续 `OFFSET…FETCH`，2008 及更早用 `TOP (offset+pageSize)` 后由客户端跳过前 offset 行。主版本号在读取数据库列表时顺带缓存，探测失败按旧版兼容处理，避免旧库再次报错；数据源 AI 的 T-SQL 提示词同步改为「优先 TOP，明确 2012+ 才用 OFFSET/FETCH」。
+- **DNS / 代理保存体验**：将「保存设置」从防火墙区块移到窗口顶部「打开配置目录」左侧，明确其作用域是全部页面；DNS 本地记录与代理账号的增删改会自动保存并热更新，不再需要先切到「监听与上游 / 监听与策略」再点保存。
 
 ### 优化
+
+- **HTTP 站点探测 / nginx 快照支持用户级安装**：nginx 发现改为进程优先，读取 `/proc/<pid>/exe`、`cwd` 与 `cmdline`，用运行实例的 `-c/-p` 执行 `nginx -T`，避免用户级 nginx 用自定义配置启动时读到编译默认配置；补充 `$HOME` 常见安装目录与有限深度扫描，支持多实例合并、配置来源/权限状态；发现进程但无权限读取时提示提权探测。快照 `nginx_tls` 新增 `instances`、`processVisible`、`needsElevation` 与站点 `instance` 字段，采集器版本升至 3。
+- **SSH 会话「+」新建连接改为可滚动、可搜索浮层**：标签栏「+」与空状态按钮统一打开浮层，服务器列表限高并支持滚轮与上下键滚动；服务器超过 10 个时自动显示搜索框，可按名称、主机、用户名、分组、描述、标签、别名过滤，支持 ↑/↓ 选择、Enter 连接、Esc 关闭；底部保留「本机 PowerShell 终端」和「临时 SSH 连接…」入口。
 
 - **README / 「关于」页同步当前能力**：版本号保持 1.8.1 不变（「关于」页仍从程序集读取）。README 核心能力与「安全模型」补充明文配置闸门、终端绝对行选区与复制全部、远程文件纯 SFTP、工具箱快速启动与运行态徽章；「关于」页「最近更新亮点」替换为当前迭代内容，不再停留在旧版功能清单。新增源码守门测试。
 
@@ -260,27 +247,6 @@
 
 ### 修复
 
-- **配置可变项被运行时永久劫持**：`recallThreshold` 与 `contextTokenLimit` 都是用户可配置（后者 UI 可直接改）的字段，但旧迁移逻辑「值等于旧默认就替换」在每次加载/构造时执行且不写回文件，导致用户主动设回旧值（如 0.15 / 24000）后被无声覆盖、`config.json` 显示值与实际生效值长期不一致。改为 `ConfigMigrator` 按 `schemaVersion`（v8→v9）门控的一次性迁移并写回配置；运行时只读不改写。新增回归用例覆盖「迁移幂等 / 用户设回旧值不被覆盖 / 自定义值保留」。
-
-## [1.8.1] - 2026-11-25
-
-### 新增
-
-- **SFTP 传输队列暂停 / 取消**：传输队列支持「暂停队列 / 继续队列」、取消全部和逐项取消。暂停时当前文件会继续传完、不再开始新任务；排队中的任务可直接取消，正在传输的任务会请求取消并尽快停止。队列项新增取消按钮，窗口关闭时自动取消未完成任务。
-- **在线编辑器历史备份删除**：文件历史备份窗口支持多选备份后永久删除（删除前确认），服务端会校验备份路径必须位于当前文件的 `~/.litssh-backups/<hash>/` 目录内，避免误删其它文件。
-- **轻量 DNS 服务器（工具箱）**：在 App 所在电脑临时提供转发型 DNS，供局域网或本机排障使用。支持 UDP/TCP 53（可改）、多上游顺序重试、UDP 截断回退 TCP、正向/负向缓存与 serve-stale、本地 A/AAAA/CNAME/PTR（`*.lab` 通配）、客户端 IP/CIDR 白名单、域名黑白名单、ANY 拒绝、在途/QPS 上限和最近 2000 条内存查询日志。本地记录提供独立编辑窗口与 hosts 格式导入/导出；支持规则测试（判断命中黑/白名单、本地记录或缓存）、一键清空缓存与命中率显示、查询日志筛选/暂停/CSV 导出，以及上游延迟探测。支持相同域名并发查询合并（single-flight）、上游 UDP/TCP 连接复用，以及可选 RRL（仅 UDP，按客户端网段 + 域名 + 类型限速，超限返回截断）。默认只监听 `127.0.0.1`、仅允许回环与私有网段客户端、临时 120 分钟后自动停止；配置独立保存为 `dns-server.json`，纳入存储占用统计与定时备份。窗口提供防火墙状态检测、复制 `netsh` 命令和 UAC 自动添加/删除规则。DNS 随 App 进程运行，退出 App、休眠或 Windows 重启会停止解析，建议仅临时/小团队使用并保留备用 DNS；不做递归、权威区、DNSSEC 验证、DHCP 或 DoH/DoT。
-
-### 变更
-
-- **DNS / 代理保存体验**：将「保存设置」从防火墙区块移到窗口顶部「打开配置目录」左侧，明确其作用域是全部页面；DNS 本地记录与代理账号的增删改会自动保存并热更新，不再需要先切到「监听与上游 / 监听与策略」再点保存。
-
-### 优化
-
-- **HTTP 站点探测 / nginx 快照支持用户级安装**：nginx 发现改为进程优先，读取 `/proc/<pid>/exe`、`cwd` 与 `cmdline`，用运行实例的 `-c/-p` 执行 `nginx -T`，避免用户级 nginx 用自定义配置启动时读到编译默认配置；补充 `$HOME` 常见安装目录与有限深度扫描，支持多实例合并、配置来源/权限状态；发现进程但无权限读取时提示提权探测。快照 `nginx_tls` 新增 `instances`、`processVisible`、`needsElevation` 与站点 `instance` 字段，采集器版本升至 3。
-- **SSH 会话「+」新建连接改为可滚动、可搜索浮层**：标签栏「+」与空状态按钮统一打开浮层，服务器列表限高并支持滚轮与上下键滚动；服务器超过 10 个时自动显示搜索框，可按名称、主机、用户名、分组、描述、标签、别名过滤，支持 ↑/↓ 选择、Enter 连接、Esc 关闭；底部保留「本机 PowerShell 终端」和「临时 SSH 连接…」入口。
-
-### 修复
-
 - **审计完整性误报与弱签名（issue #3）**：`AuditChain` 升级到格式 v7，新增 `Algorithm` 列并回填历史环算法；写入/校验/归档前自动完成初始化，不再依赖调用方是否 await 过 `InitializeAsync`，应用锁等短生命周期实例写出的记录恢复为 HMAC-SHA256。校验时按行算法验证：历史无密钥 SHA-256 记录返回“通过但有 N 条强度降级”警告，`audit.db.key` 缺失时提示无法校验，不再误报“审计记录被篡改”；真实内容篡改仍会定位到首个异常 Seq。v6→v7 只回填算法、不重建历史链，`RecordHash`/`Seq` 保持原值。
 - **审计完整性校验反馈**：点击后按钮进入忙碌状态，结果显示在可复制的模态弹窗中（通过 / 有警告 / 失败 + 首个异常 Seq），不再只写底部灰色状态行。
 - **审批关闭日志区分拒绝与超时**：桌面审批弹窗日志改为 `结论=Approved/Rejected/Timeout`（保留原始 `DialogResult`），安全复盘可区分“人工拒绝”和“无人值守超时”。
@@ -299,6 +265,29 @@
 - **终端选中复制把软换行变成真实换行**：终端因宽度自动回绕的长行，复制时按逻辑行拼接，不再在每个屏幕行之间插入换行；真实换行仍保留。双击/三击与 AI「附加选中」走同一提取逻辑。
 - **终端编辑重绘错漏字符**：补齐行编辑/重绘常用序列的兼容性——IRM 插入模式（`CSI 4 h/l`）、DECSCUSR 光标样式（`CSI Ps SP q`）、DECRQM 模式查询（`CSI ? Ps $ p`）、DECSTR 软复位（`CSI ! p`）与 REP 重复字符（`CSI Ps b`），避免终结字节被当成普通字符画出或字符被覆盖丢失；OSC/DCS 中的中文内容不再泄漏到屏幕；写入/擦除/插入/删除字符时清理被拆散的双宽字符配对；DECAWM 切换时清除待换行状态；普通 LF 不再误清软换行标记，避免重绘后复制/重排把同一逻辑行拆开。
 
+- **SQL 过滤可被注释与 LOAD_FILE 绕过（GitHub issue #6）**：规则此前只对字面量、`--` 与 `/* */` 做清洗，MySQL 的 `#` 行注释会让 `REPLACE #↵INTO` / `SET #↵PASSWORD` 被判为 `Allowed` 而无审批直接执行；`/*!50000 DROP TABLE …*/` 整段被折叠成空白反而放行（比 v1.8.0 更糟）；`\bload\s+file\s*\(` 匹配不到下划线形式 `LOAD_FILE('/etc/hostname')`。现在归一化统一处理 `--` / `#` / `/* */` 注释，版本注释（`/*!…*/`、`/*M!…*/`）只去标记并保留 body 参与匹配，LOAD_FILE 正则改为 `\bload[_\s]+file\s*\(`；同时修正 `GetFirstKeyword` 在注释折叠后留下前导空格时返回空串、导致合法语句（`/*!80000 SELECT 1*/`）被误判 Blocked 的问题。新增 `SqlFilterIssue6Tests` 覆盖 issue 全部 payload 与误报基线；Core 项目 1256 项全过。
+
+- **AI 助手输出碎成大量短行**：`MarkdownRenderer` 此前把每个 `\n` 都变成一个独立 Paragraph。模型用单换行排版（或在思考过程里逐句换行）时，`**13` / `%**（99` 这类片段会被拦腰拆成独立行，右侧大片空白。现在按标准 Markdown 语义处理：单换行是段内软换行（空格连写），只有空行或其它块（标题 / 列表 / 表格 / 代码块 / 引用等）才分段；流式与完成后的渲染一致。新增 `MarkdownRendererTests` 3 项；App 项目 886 项全过。
+
+- **Windows 锁屏回来后，应用锁未解锁时 SSH 终端仍能输入**：应用锁窗口此前只对 `MainWindow` 做模态，`SshSessionWindow` 是独立无 Owner 窗口，可从任务栏激活；若锁屏前终端输入宿主持有焦点，激活后键盘事件会继续发往 SSH 会话。现在锁窗口出现即进入全局闸门：其余顶层窗口全部禁用并置顶锁窗口，锁定期间新建的窗口也会被禁用；`TerminalView` 的键盘 / IME / 粘贴 / 清屏 / 鼠标转发入口统一检查 `AppLockGate.IsLocked`，解锁后自动恢复。新增 `AppLockGateTests` 3 项（含闸门与源码守门）；App 项目 883 项全过。
+
+- **明文导入选择“先备份”后看不到备份位置**：原实现先把 `StatusMessage` 写成备份路径，随后又被「已导入明文配置」覆盖，界面只剩导入成功提示，用户不知道备份文件在哪。现在备份路径会写进最终状态消息（`已导入明文配置: …；备份: …`），并在导入成功后弹窗明确列出备份文件完整路径；即使导入失败或文件内容无效，也提示「备份已保留: …」。`ConfigTransferView` 的状态栏补 ToolTip，长路径被截断时悬停可看全。新增 `BuildPlaintextImportBackupPath` 与源码守门测试；App 项目 880 项全过。
+
+- **明文导出密码对话框确认无反馈、取消后仍可能导出**：`AppLockPasswordDialog.SubmitAsync` 在成功路径仍处于 `_busy=true` 时调用 `Close()`，而 `Closing` 守卫 `if (_busy) e.Cancel = true` 把主动关闭也拦下——点「验证」看似无反应，但 `_success`/`EnteredPassword` 已写入；随后点「取消」或标题栏关闭按钮时 `_busy` 已归零，窗口关闭并返回已接受状态，导致出现保存对话框。现在增加 `_accepted` 标记，成功路径主动关闭不受 busy 守卫拦截，取消/关闭路径仍保持未接受；同时 `ConfigTransferViewModel` 在密码校验通过后明确提示「解锁密码验证成功，请选择保存位置。」，失败仍由闸门计数并提示剩余次数。新增源码守门测试；App 项目 880 项全过。
+
+- **工具纠偏提示破坏 tool_calls/tool 结果配对（provider 400）**：本地工具达到 40 次、重复调用、任务轮询等场景原先会在 `assistant(tool_calls)` 与 `tool` 结果之间直接插入一条 User 提示，OpenAI 兼容 provider 会拒绝：`Messages with role 'tool' must be a response to a preceding message with 'tool_calls'`。现在先收集这些提示，等本轮所有 tool 结果回填后再追加；新增 40 轮本地工具回归用例，断言每条 tool 消息都能找到紧邻的 assistant 调用。
+
+- **4xx/429 错误提示无法定位原因**：此前 `ChatErrorClassifier` 对 400/404/422 只显示「请求被拒(4xx)：检查模型名/参数是否正确」，把上下文超限、工具消息格式、provider 并发限制等完全不同的原因混在一起。现在附加 provider 响应体（截断到 300 字，不含请求体/凭据）；识别到 `context length` / `too many tokens` / `prompt is too long` 等文案时直接提示「上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型」。429 也会附带响应体，便于区分限流与请求内容问题。少数网关把并发/频率限制返回成 400：仅当响应体明确包含 `concurrent` / `too many requests` / `rate limit` / `并发` / `频率` 时才按瞬时错误退避重试，普通参数或工具格式 400 仍立即失败。
+
+- **终端 AI 单轮多个工具调用增加 4xx 风险**：终端工具本身串行执行，但模型仍可能在一次回复里生成多个 `tool_calls`；部分 OpenAI 兼容 provider 对多工具调用历史更敏感。终端 AI 系统提示现在明确「每轮只发起一个工具调用，等结果返回后再决定下一步」，与串行执行一致，也减少单次请求体积。
+
+- **CI NuGet 审计导致 restore 失败（NU1902 / NU1903）**：`Microsoft.Data.SqlClient` 7.1.1 传递引入的 `System.Security.Cryptography.Pkcs` 9.0.18（net9/net10）/ 8.0.1（net8）命中 GHSA-846f-f764-76mx（High）与 GHSA-2fmv-rv2c-59x7（Moderate），在 `TreatWarningsAsErrors` 下使 CI restore 直接失败。升级 `Microsoft.Data.SqlClient` 至 7.1.2、`System.Security.Cryptography.ProtectedData` 至 9.0.23，传递解析为已修复的 Pkcs 8.0.2 / 9.0.21，并消除 NU1605 包降级；`dotnet list package --vulnerable --include-transitive` 已无易受攻击包。
+
+- **远程 SQLite 测试连接正常但工作台 0 表**：原实现依赖 SSH 命令 stdin 把 SQL 送给 `sqlite3`，在部分 SSH.NET/sshd 组合下 `sqlite3` 会先看到 EOF 直接退出（退出码 0、无输出），被解析成“成功但 0 行”。现在远程 SQLite 改为**把 SQL 作为 `sqlite3` 参数直接执行**（与手工命令一致），前置 `PRAGMA query_only=ON`，每次查询只发起一条 SSH 命令，既避开 stdin/管道差异，也显著降低目标限流压力。同时 `SshService.ExecuteStreamingAsync` 的 stdin 写入时序也修正，供其他 stdin 场景使用；测试连接会显示表数，工作台远程空表时提示检查 remotePath/权限/WAL。
+
+- **SQL Server 2008 工作台分页语法错误**：双击表预览/生成 SELECT 时不再对 2008(10.x) 生成 `OFFSET … FETCH NEXT`（该语法 2012+ 才支持）。第一页与样本查询统一改用 `TOP (n)`；后续页按服务器主版本号分流：2012+ 继续 `OFFSET…FETCH`，2008 及更早用 `TOP (offset+pageSize)` 后由客户端跳过前 offset 行。主版本号在读取数据库列表时顺带缓存，探测失败按旧版兼容处理，避免旧库再次报错；数据源 AI 的 T-SQL 提示词同步改为「优先 TOP，明确 2012+ 才用 OFFSET/FETCH」。
+
+- **配置可变项被运行时永久劫持**：`recallThreshold` 与 `contextTokenLimit` 都是用户可配置（后者 UI 可直接改）的字段，但旧迁移逻辑「值等于旧默认就替换」在每次加载/构造时执行且不写回文件，导致用户主动设回旧值（如 0.15 / 24000）后被无声覆盖、`config.json` 显示值与实际生效值长期不一致。改为 `ConfigMigrator` 按 `schemaVersion`（v8→v9）门控的一次性迁移并写回配置；运行时只读不改写。新增回归用例覆盖「迁移幂等 / 用户设回旧值不被覆盖 / 自定义值保留」。
 ## [1.8.0] - 2026-11-22
 
 ### 新增

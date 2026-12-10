@@ -340,6 +340,8 @@ public partial class TerminalTabView : UserControl
         FileCol.Width = vm.ShowFileBrowser ? new GridLength(Math.Max(MinPanelWidth, saved)) : new GridLength(0);
     }
 
+    private void OnCopyAll(object sender, RoutedEventArgs e) => Terminal.CopyAll();
+
     private void OnSnippets(object sender, RoutedEventArgs e)
     {
         var vm = Vm;

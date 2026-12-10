@@ -30,6 +30,7 @@ public partial class AppLockWindow : FluentWindow
     private int _failCount;
     private bool _busy;
     private bool _allowClose;
+    private AppLockWindowScope? _scope;
 
     /// <summary>解锁成功（密码或 Windows Hello）。</summary>
     public event EventHandler? Unlocked;
@@ -45,6 +46,7 @@ public partial class AppLockWindow : FluentWindow
 
         InitializeComponent();
         Loaded += OnLoaded;
+        Closed += (_, _) => _scope?.Dispose();
         Closing += (_, e) =>
         {
             // 系统锁屏回来的重锁：不允许点 X 绕过（只能解锁或显式退出）
@@ -83,16 +85,23 @@ public partial class AppLockWindow : FluentWindow
         }
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e) => AsyncOperation.Run("初始化应用锁", async () =>
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        PasswordBox.Focus();
+        // 锁窗口出现即进入全局锁定：禁用其它顶层窗口 + 置顶 + 打开终端输入闸门。
+        // 否则从任务栏激活 SSH 会话管理窗口时，锁屏前聚焦的终端会继续接收键盘输入。
+        _scope ??= new AppLockWindowScope(this);
 
-        if (_mode == AppLockWindowMode.Unlock && await WindowsHelloService.IsAvailableAsync())
+        AsyncOperation.Run("初始化应用锁", async () =>
         {
-            HelloButton.Visibility = Visibility.Visible;
-            Height += 44;
-        }
-    });
+            PasswordBox.Focus();
+
+            if (_mode == AppLockWindowMode.Unlock && await WindowsHelloService.IsAvailableAsync())
+            {
+                HelloButton.Visibility = Visibility.Visible;
+                Height += 44;
+            }
+        });
+    }
 
     private void OnPrimary(object sender, RoutedEventArgs e) =>
         AsyncOperation.Run("提交应用锁", SubmitAsync);

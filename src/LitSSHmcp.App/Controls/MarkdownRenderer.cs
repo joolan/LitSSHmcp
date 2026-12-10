@@ -139,10 +139,20 @@ public static class MarkdownRenderer
                     continue;
                 }
 
-                var para = new Paragraph { Margin = new Thickness(0, 2, 0, 2) };
-                AppendInline(para, trimmed);
-                doc.Blocks.Add(para);
+                // 普通段落：Markdown 的单换行是软换行（同一段内按空格连写），只有空行 / 其它块才分段。
+                // 此前每个 \n 都生成一个 Paragraph，模型用单换行排版时会出现「每行只有几个字」的碎片化显示。
+                var paragraphText = new StringBuilder(trimmed);
                 i++;
+                while (i < lines.Length && lines[i] is not null && !IsBlockStart(lines, i))
+                {
+                    paragraphText.Append(' ');
+                    paragraphText.Append(lines[i].Trim());
+                    i++;
+                }
+
+                var para = new Paragraph { Margin = new Thickness(0, 2, 0, 2) };
+                AppendInline(para, paragraphText.ToString());
+                doc.Blocks.Add(para);
             }
 
             AppendFootnotes(doc);
@@ -495,6 +505,30 @@ public static class MarkdownRenderer
         }
 
         // ---------- 行内 ----------
+
+        /// <summary>判断某行是否必须另起一个块（空行、标题、代码块、列表、引用、表格等）。</summary>
+        private bool IsBlockStart(string[] lines, int i)
+        {
+            var line = lines[i];
+            if (line is null)
+                return true;
+            var trimmed = line.TrimEnd();
+            if (trimmed.Length == 0)
+                return true;
+            if (trimmed.TrimStart().StartsWith("```", StringComparison.Ordinal))
+                return true;
+            if (HeadingLevel(trimmed) > 0)
+                return true;
+            if (HrPattern.IsMatch(trimmed.Trim()))
+                return true;
+            if (ImagePattern.IsMatch(trimmed.Trim()))
+                return true;
+            if (ListItemPattern.IsMatch(line))
+                return true;
+            if (trimmed.TrimStart().StartsWith("> ", StringComparison.Ordinal))
+                return true;
+            return IsTableHeader(lines, i);
+        }
 
         private static int HeadingLevel(string line)
         {

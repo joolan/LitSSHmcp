@@ -6,6 +6,41 @@
 
 ### 新增
 
+- **配置导入/导出：明文导出闸门 + 明文导入**：新增「导出明文配置…」与「导入明文配置…」，用于跨机迁移等确需明文凭据的场景。
+  - **闸门**：点击后先用严格配置读取确认已设置解锁密码（配置损坏时拒绝，避免 fail-open），随后开始 24 小时连续运行倒计时；满 24 小时进入 30 分钟窗口期，窗口内每次导出都要重新输入并校验解锁密码。连续 5 次错误、窗口到期或退出程序都会重置，必须重新点击并再等 24 小时。倒计时纯内存、进程级单例，不写磁盘；以 `Environment.TickCount64` 单调时钟计时（改系统时间无效、睡眠期间继续累计），以 `Stopwatch/QPC` 做倒退检测。
+  - **数据边界**：明文导出序列化 DPAPI 解密后的配置，但剔除应用锁哈希与盐；明文导入不校验密码、保留当前电脑解锁密码，覆盖确认提供「先备份当前配置再导入」选项，导入后密码由 `SaveConfigAsync` 重新加密落盘。
+  - **UI**：`ConfigTransferView` 增加两个入口、实时倒计时/窗口期文本与「取消申请」按钮；`AppLockPasswordDialog` 增加只取密码的 Prompt 模式，失败计数由闸门统一管理。
+  - 验证：新增 `PlaintextConfigExportGateTests` 7 项、`ConfigTransferPlaintextTests` 4 项；App 项目 875 项全过。
+  - 说明：内存闸门防临时接触与改系统时间，防不了管理员权限下的进程内存篡改；明文文件本身不受 DPAPI 保护。
+
+- **终端：选区锚点改为缓冲区绝对行 + 边缘自动滚动 + 复制全部**：此前选区 `_selStartRow/_selEndRow` 存的是视图行号（0 ~ 行数-1），滚轮只改 `_scrollOffset` 不动锚点，导致滚动后同一视图行号映射到不同缓冲区内容——表现为「选区粘在屏幕上，文字从底下滚过去」。
+  - **锚点重构**：选区改为「绝对行号 0 ~ ScrollbackCount+Rows-1 + 视图列号」，`IsSelected` / `ExtractSelection` 全部按绝对行比较；`TryAbsLineForViewRow` 区分滚动产生的空白行；归一化时 clamp 到当前可用范围，清屏或回看裁剪后不会越界。
+  - **滚动扩展**：按住左键滚轮时选区终点按滚动后的鼠标位置重新换算成绝对行，起点保持不动；拖到终端上下边缘（1.5 倍行高）启动 50ms 定时器自动滚动并扩展选区，模拟 Office 的扩展选择行为；松开鼠标、切换会话或控件卸载即停止。
+  - **复制全部**：新增 `TerminalView.GetAllText()` / `CopyAll()`，按逻辑行拼接回看区与当前屏幕，软换行不插换行符。SSH 终端悬浮工具条增加复制图标，断连提示条增加「复制输出」；本地终端顶部栏同样增加复制图标，两处共用同一实现，断连时也能复制报错内容。
+  - **兼容**：保留 `ExtractText(model, r1, c1, r2, c2, scrollOffset, cols)` 旧签名供既有调用方与测试使用，内部统一转发到新增的 `ExtractTextAbs`；`Ctrl+Shift+C` / `Ctrl+Insert` / `CopyOnSelect` / 搜索高亮 / 鼠标跟踪优先级均不变。
+  - 验证：新增 `TerminalCopyAllTests` 6 项（绝对行与视图签名等价、全量文本含回看与屏幕、软换行合并、源码守门）；App 项目 864 项全过。
+
+- **工具箱：监听类服务显示运行态**：局域网 HTTP / SOCKS5 代理、轻量 DNS 服务器、简易 HTTP 文件服务器三个工具关闭窗口后仍会在后台监听端口，此前卡片上无任何提示。现在卡片视图与列表视图的对应工具会显示状态徽章（绿色「运行中」、橙色「即将到期」/「已到期」、红色「异常」），悬停 Tooltip 显示实际端点与临时开启剩余时间；工具箱顶部新增「运行中」汇总条，点击服务名称直接打开对应工具窗口。
+  - 数据来自 `AppServiceFactory` 三个进程级单例的 `Status`，不执行 `netstat` 探测、不持久化状态、不修改服务行为；未运行状态不显示徽章，避免卡片噪音。
+  - 新增 `ToolboxServiceStatusProvider`（状态映射，支持委托注入）与 `ToolboxViewModel.RefreshLiveStatus`；内容未变化时复用汇总项，避免 2 秒轮询导致闪烁/焦点丢失；工具箱页面卸载时停止轮询。
+  - 仅提供状态查看，不提供一键停止——这类服务涉及局域网暴露，误点风险高；停止仍需在对应工具窗口内操作。
+  - 验证：新增 `ToolboxLiveStatusTests` 6 项（状态映射、到期/异常、卡片回填、汇总项复用、XAML 守门）；App 项目 858 项全过。
+
+- **SFTP 文件管理：支持无 shell 权限账号（纯 SFTP 模式）**：此前打开 SFTP 管理器会先执行 `printf %s "$HOME"` 获取初始目录，列目录后又执行 `ls -la` 补属主，SFTP 失败还会回退到 `ls -la`。对 shell 为 `/sbin/nologin` 或受限网关的账号，这些 exec 请求不是快速失败而是挂起到超时（60s / 20s / 30s），占满每台服务器默认仅 1 条的连接池，导致后续所有 SFTP 列目录报「连接池繁忙，等待 30s 未获得空闲连接」，表现为「测试连接正常但文件管理列不出文件」。
+  - **改动**：`ISshService` 新增 `ListRemoteFilesSftpOnlyAsync`（纯 SFTP 列目录，不补属主、失败不回退 exec）与 `ResolveHomeViaSftpAsync`（用 `ListDirectory(".")` 解析 home，不执行 shell），均带默认实现以兼容既有测试替身；MCP 工具与 `RemoteTextFileService` 的调用行为不变。
+  - `RemoteFileBrowserViewModel` 的初始化与列目录改走上述纯 SFTP 方法；属主改为从 SFTP attributes 的 `UserId:GroupId` 显示（不再有用户名解析，但不需要 shell）。
+  - 失败提示明确标注「纯 SFTP 模式，未执行 shell 命令」，便于区分账号权限与 SFTP 子系统问题。
+  - 验证：新增 `RemoteFileBrowserSftpOnlyTests` 4 项（home 解析、失败回退 "."、列目录不调用普通列表、源码守门确认无 shell 命令残留）。
+
+- **资源监控：磁盘按分区展示**：服务器右键「资源监控」此前采集命令为 `df -P / | tail -1`，界面写死「磁盘 (/)」，只显示根分区。现在改为全量 `df -P` 并解析所有真实挂载点（过滤 tmpfs / devtmpfs / cgroup / overlay 等虚拟文件系统及 `/dev`、`/proc`、`/sys`），按「根分区优先 + 其余挂载点排序」逐条展示挂载点、使用率进度条、已用 / 总量，Tooltip 显示文件系统与可用空间；分区较多时窗口可滚动。`DiskPercent` / `DiskText` 保留为根分区值，兼容原有调用。新增 `ServerMonitorViewModelTests` 2 项（多分区解析与过滤、采集命令/XAML 守门）。
+  - 说明：「占用分析 / AI 分析」按钮仍是整体磁盘分析（沿用 `ResourceMetric.Disk`），未改成按单个分区深入分析。
+
+- **工具箱快速启动：修复新增内置工具点击无反应**：`ToolboxQuickLaunchWindow.OnBuiltinRequested` 原先只硬编码了 hosts / password / wake-on-lan / vault 四个早期工具，后加的 9 个内置工具（密码保管箱、证书检测、文本编码、SSH 密钥、本地端口、代理、环境变量、DNS、文件服务器）虽有条目却无分发分支，触发事件后窗口也不关闭，表现为「点了没反应」。
+  - **统一分发**：新增 `ToolboxBuiltinIds`（13 个 ID 集中定义）与 `ToolboxBuiltinWindowLauncher`（统一窗口工厂；同一工具已打开则激活，关闭后自动清引用）；工具箱主界面与快速启动共用同一分发器，两处都不再硬编码 id 分支，以后新增工具只需登记一次。
+  - **Owner 修正**：快速启动打开工具后自身立即关闭，分发时 `owner` 传 null，避免新窗口作为子窗口被一起关闭。
+  - **兜底提示**：未识别的内置工具 ID 显示明确警告，不再静默无反应。
+  - **验证**：新增 `ToolboxBuiltinLauncherTests` 5 项（ID 全量一致、未知 ID、两入口源码守门、真实打开窗口可见且关闭后清引用）；App 项目 846 项全过。
+
 - **简易 HTTP 文件服务器（工具箱）**：让同一局域网的手机、平板或其他电脑用浏览器浏览、下载和上传指定目录，无需安装客户端。基于 Windows 自带 `HttpListener`（HTTP.sys），不引入额外运行时，发布包体积基本不变；前端为嵌入式单页（`EmbeddedResource`，无 CDN）。
   - **能力**：默认端口 `8088`、匿名只读；文件 Range 断点下载、UTF-8 文件名、单文件/多选 ZIP、整文件夹 ZIP 流式生成（不落临时文件）、文件夹上传自动建子目录、同名文件默认自动重命名、单文件大小与并发上限；ZIP 条目数/原始大小阈值按需求**只提示不阻断**。
   - **权限**：上传默认关闭，开启后默认要求单一口令（PBKDF2-SHA256 加盐，仅保护上传，浏览/下载匿名）；保留「允许匿名上传」开关但默认关闭并二次确认。默认监听 `0.0.0.0:8088`（首次使用需一次性 UAC 授权 URL ACL），仅允许回环与私有网段客户端，支持 IP/CIDR 白名单；改为 `127.0.0.1` 可仅本机访问且无需 URL ACL 与防火墙规则。
@@ -178,6 +213,16 @@
 
 ### 修复
 
+- **SQL 过滤可被注释与 LOAD_FILE 绕过（GitHub issue #6）**：规则此前只对字面量、`--` 与 `/* */` 做清洗，MySQL 的 `#` 行注释会让 `REPLACE #↵INTO` / `SET #↵PASSWORD` 被判为 `Allowed` 而无审批直接执行；`/*!50000 DROP TABLE …*/` 整段被折叠成空白反而放行（比 v1.8.0 更糟）；`\bload\s+file\s*\(` 匹配不到下划线形式 `LOAD_FILE('/etc/hostname')`。现在归一化统一处理 `--` / `#` / `/* */` 注释，版本注释（`/*!…*/`、`/*M!…*/`）只去标记并保留 body 参与匹配，LOAD_FILE 正则改为 `\bload[_\s]+file\s*\(`；同时修正 `GetFirstKeyword` 在注释折叠后留下前导空格时返回空串、导致合法语句（`/*!80000 SELECT 1*/`）被误判 Blocked 的问题。新增 `SqlFilterIssue6Tests` 覆盖 issue 全部 payload 与误报基线；Core 项目 1256 项全过。
+
+- **AI 助手输出碎成大量短行**：`MarkdownRenderer` 此前把每个 `\n` 都变成一个独立 Paragraph。模型用单换行排版（或在思考过程里逐句换行）时，`**13` / `%**（99` 这类片段会被拦腰拆成独立行，右侧大片空白。现在按标准 Markdown 语义处理：单换行是段内软换行（空格连写），只有空行或其它块（标题 / 列表 / 表格 / 代码块 / 引用等）才分段；流式与完成后的渲染一致。新增 `MarkdownRendererTests` 3 项；App 项目 886 项全过。
+
+- **Windows 锁屏回来后，应用锁未解锁时 SSH 终端仍能输入**：应用锁窗口此前只对 `MainWindow` 做模态，`SshSessionWindow` 是独立无 Owner 窗口，可从任务栏激活；若锁屏前终端输入宿主持有焦点，激活后键盘事件会继续发往 SSH 会话。现在锁窗口出现即进入全局闸门：其余顶层窗口全部禁用并置顶锁窗口，锁定期间新建的窗口也会被禁用；`TerminalView` 的键盘 / IME / 粘贴 / 清屏 / 鼠标转发入口统一检查 `AppLockGate.IsLocked`，解锁后自动恢复。新增 `AppLockGateTests` 3 项（含闸门与源码守门）；App 项目 883 项全过。
+
+- **明文导入选择“先备份”后看不到备份位置**：原实现先把 `StatusMessage` 写成备份路径，随后又被「已导入明文配置」覆盖，界面只剩导入成功提示，用户不知道备份文件在哪。现在备份路径会写进最终状态消息（`已导入明文配置: …；备份: …`），并在导入成功后弹窗明确列出备份文件完整路径；即使导入失败或文件内容无效，也提示「备份已保留: …」。`ConfigTransferView` 的状态栏补 ToolTip，长路径被截断时悬停可看全。新增 `BuildPlaintextImportBackupPath` 与源码守门测试；App 项目 880 项全过。
+
+- **明文导出密码对话框确认无反馈、取消后仍可能导出**：`AppLockPasswordDialog.SubmitAsync` 在成功路径仍处于 `_busy=true` 时调用 `Close()`，而 `Closing` 守卫 `if (_busy) e.Cancel = true` 把主动关闭也拦下——点「验证」看似无反应，但 `_success`/`EnteredPassword` 已写入；随后点「取消」或标题栏关闭按钮时 `_busy` 已归零，窗口关闭并返回已接受状态，导致出现保存对话框。现在增加 `_accepted` 标记，成功路径主动关闭不受 busy 守卫拦截，取消/关闭路径仍保持未接受；同时 `ConfigTransferViewModel` 在密码校验通过后明确提示「解锁密码验证成功，请选择保存位置。」，失败仍由闸门计数并提示剩余次数。新增源码守门测试；App 项目 880 项全过。
+
 - **工具纠偏提示破坏 tool_calls/tool 结果配对（provider 400）**：本地工具达到 40 次、重复调用、任务轮询等场景原先会在 `assistant(tool_calls)` 与 `tool` 结果之间直接插入一条 User 提示，OpenAI 兼容 provider 会拒绝：`Messages with role 'tool' must be a response to a preceding message with 'tool_calls'`。现在先收集这些提示，等本轮所有 tool 结果回填后再追加；新增 40 轮本地工具回归用例，断言每条 tool 消息都能找到紧邻的 assistant 调用。
 
 - **4xx/429 错误提示无法定位原因**：此前 `ChatErrorClassifier` 对 400/404/422 只显示「请求被拒(4xx)：检查模型名/参数是否正确」，把上下文超限、工具消息格式、provider 并发限制等完全不同的原因混在一起。现在附加 provider 响应体（截断到 300 字，不含请求体/凭据）；识别到 `context length` / `too many tokens` / `prompt is too long` 等文案时直接提示「上下文超限(4xx)：请新对话/压缩历史，或换更大上下文模型」。429 也会附带响应体，便于区分限流与请求内容问题。少数网关把并发/频率限制返回成 400：仅当响应体明确包含 `concurrent` / `too many requests` / `rate limit` / `并发` / `频率` 时才按瞬时错误退避重试，普通参数或工具格式 400 仍立即失败。
@@ -191,6 +236,8 @@
 - **SQL Server 2008 工作台分页语法错误**：双击表预览/生成 SELECT 时不再对 2008(10.x) 生成 `OFFSET … FETCH NEXT`（该语法 2012+ 才支持）。第一页与样本查询统一改用 `TOP (n)`；后续页按服务器主版本号分流：2012+ 继续 `OFFSET…FETCH`，2008 及更早用 `TOP (offset+pageSize)` 后由客户端跳过前 offset 行。主版本号在读取数据库列表时顺带缓存，探测失败按旧版兼容处理，避免旧库再次报错；数据源 AI 的 T-SQL 提示词同步改为「优先 TOP，明确 2012+ 才用 OFFSET/FETCH」。
 
 ### 优化
+
+- **README / 「关于」页同步当前能力**：版本号保持 1.8.1 不变（「关于」页仍从程序集读取）。README 核心能力与「安全模型」补充明文配置闸门、终端绝对行选区与复制全部、远程文件纯 SFTP、工具箱快速启动与运行态徽章；「关于」页「最近更新亮点」替换为当前迭代内容，不再停留在旧版功能清单。新增源码守门测试。
 
 - **终端 AI 大输出预览提升 + spill 按需读取**：`terminal_exec` / `terminal_sudo` / `terminal_job` 的上下文预算从通用 4k 提高到 12k，超长输出改为「命令/退出码/状态 + 输出头尾摘要」，中间省略处明确提示行数；同时终端会话启用既有 `spill` 落盘，上下文附带 `spill://` 句柄，模型可用 `spill(action=read|grep|list)` 在本机分段读取或搜索完整输出，不再因为预览缺失反复重跑同一条命令。spill 输出仍先脱敏再落盘，遵循 `spillLargeToolResults` / `spillRetentionDays` 配置；目录不可用时自动退回纯截断；终端 spill 按服务器 ID 分子目录隔离，不会读到其他服务器的输出。
 

@@ -21,10 +21,14 @@ public sealed class ToolboxViewModel : INotifyPropertyChanged
     private bool _busy;
     private bool _isListView;
 
-    public ToolboxViewModel(ToolboxService service, IUserDialogService dialogs)
+    public ToolboxViewModel(ToolboxService service, IUserDialogService dialogs,
+        ToolboxBuiltinWindowLauncher? builtinWindows = null,
+        ToolboxServiceStatusProvider? statusProvider = null)
     {
         _service = service;
         _dialogs = dialogs;
+        BuiltinWindows = builtinWindows ?? new ToolboxBuiltinWindowLauncher();
+        StatusProvider = statusProvider ?? new ToolboxServiceStatusProvider();
         Filters = new[] { "全部", "常用", "程序", "文件", "网络", "脚本", "内置工具" };
         Groups.Add("全部分组");
         _selectedGroup = "全部分组";
@@ -34,12 +38,28 @@ public sealed class ToolboxViewModel : INotifyPropertyChanged
         PinCommand = new RelayCommand(p => _ = PinAsync(p as ToolboxItemViewModel));
         DeleteCommand = new RelayCommand(p => _ = DeleteAsync(p as ToolboxItemViewModel));
         RefreshCommand = new RelayCommand(_ => _ = LoadAsync());
+        OpenBuiltinStatusCommand = new RelayCommand(p =>
+        {
+            if (p is string id)
+                BuiltinRequested?.Invoke(id);
+        });
     }
 
     public event Action? OpenWindowRequested;
     public event Action<string>? BuiltinRequested;
 
     public ToolboxService Service => _service;
+
+    /// <summary>主界面与快速启动共用的内置工具窗口分发器。</summary>
+    public ToolboxBuiltinWindowLauncher BuiltinWindows { get; }
+
+    /// <summary>代理 / DNS / 文件服务器的运行态来源。</summary>
+    public ToolboxServiceStatusProvider StatusProvider { get; }
+
+    /// <summary>顶部汇总条中的运行中服务；点击卡片复用内置工具打开流程。</summary>
+    public ObservableCollection<ToolboxLiveStatus> RunningServices { get; } = new();
+    public bool HasRunningServices => RunningServices.Count > 0;
+
     public ObservableCollection<ToolboxItemViewModel> Items { get; } = new();
     public ObservableCollection<string> Groups { get; } = new();
     public IReadOnlyList<string> Filters { get; }
@@ -60,6 +80,7 @@ public sealed class ToolboxViewModel : INotifyPropertyChanged
     public ICommand PinCommand { get; }
     public ICommand DeleteCommand { get; }
     public ICommand RefreshCommand { get; }
+    public ICommand OpenBuiltinStatusCommand { get; }
 
     private string _searchText = string.Empty;
     public string SearchText
@@ -133,6 +154,49 @@ public sealed class ToolboxViewModel : INotifyPropertyChanged
     }
 
     public void RequestOpenWindow() => OpenWindowRequested?.Invoke();
+
+    /// <summary>
+    /// 刷新卡片徽章与顶部汇总条。记录内容未变化时不重建集合，避免定时轮询导致按钮闪烁或焦点丢失。
+    /// </summary>
+    public void RefreshLiveStatus()
+    {
+        var statuses = StatusProvider.Refresh();
+        foreach (var item in _all)
+        {
+            item.SetLiveStatus(
+                !string.IsNullOrWhiteSpace(item.Model.BuiltinId) &&
+                statuses.TryGetValue(item.Model.BuiltinId, out var status)
+                    ? status
+                    : null);
+        }
+
+        var active = statuses.Values
+            .Where(status => status.IsActive)
+            .OrderBy(status => status.State switch
+            {
+                ToolboxLiveState.Error => 0,
+                ToolboxLiveState.Expiring => 1,
+                _ => 2
+            })
+            .ThenBy(status => status.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+
+        var changed = active.Length != RunningServices.Count;
+        if (!changed)
+        {
+            for (var i = 0; i < active.Length; i++)
+            {
+                if (RunningServices[i] != active[i]) { changed = true; break; }
+            }
+        }
+        if (!changed)
+            return;
+
+        RunningServices.Clear();
+        foreach (var status in active)
+            RunningServices.Add(status);
+        OnPropertyChanged(nameof(HasRunningServices));
+    }
 
     public async Task<int> AddFromPathsAsync(IEnumerable<string> paths)
     {
@@ -253,6 +317,7 @@ public sealed class ToolboxViewModel : INotifyPropertyChanged
 
         RefreshGroups();
         ApplyFilter();
+        RefreshLiveStatus();
     }
 
     private void RefreshGroups()
@@ -340,8 +405,28 @@ public sealed class ToolboxItemViewModel : INotifyPropertyChanged
         Model.EnvironmentVariables is { Count: > 0 }
             ? $"环境变量：{Model.EnvironmentVariables.Count} 个"
             : null,
-        "目标：" + Model.Target
+        "目标：" + Model.Target,
+        _live?.IsActive == true ? "运行状态：" + _live.BadgeText + " · " + _live.Detail : null
     }.Where(v => v is not null));
+
+    private ToolboxLiveStatus? _live;
+    public bool HasLiveStatus => _live?.IsActive == true;
+    public string LiveBadgeText => _live?.BadgeText ?? string.Empty;
+    public string LiveDetail => _live?.Detail ?? string.Empty;
+    public string LiveStateKey => _live?.State.ToString() ?? nameof(ToolboxLiveState.Stopped);
+
+    /// <summary>由 ToolboxViewModel.RefreshLiveStatus 定时回填；内容相同则不触发绑定刷新。</summary>
+    public void SetLiveStatus(ToolboxLiveStatus? status)
+    {
+        if (_live == status)
+            return;
+        _live = status;
+        OnPropertyChanged(nameof(HasLiveStatus));
+        OnPropertyChanged(nameof(LiveBadgeText));
+        OnPropertyChanged(nameof(LiveDetail));
+        OnPropertyChanged(nameof(LiveStateKey));
+        OnPropertyChanged(nameof(MetaToolTip));
+    }
 
     private bool _showInsertBefore;
     public bool ShowInsertBefore

@@ -40,6 +40,9 @@
             <ui:Button DockPanel.Dock="Left" Icon="{ui:SymbolIcon ArrowSync24}" Padding="8,3" Margin="0,0,8,4"
                        ToolTip="重新启动本机终端" AutomationProperties.Name="重新启动本机终端"
                        Command="{Binding ReconnectCommand}"/>
+            <ui:Button DockPanel.Dock="Left" Icon="{ui:SymbolIcon Copy24}" Padding="8,3" Margin="0,0,8,4"
+                       ToolTip="复制终端全部内容（含回看）" AutomationProperties.Name="复制终端全部内容"
+                       Click="OnCopyAll"/>
             <Button DockPanel.Dock="Right" Content="✕" Style="{StaticResource TileCloseButton}" Margin="4,0,0,0"
                     ToolTip="关闭会话"
                     Visibility="{Binding DataContext.IsSshTiled, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"

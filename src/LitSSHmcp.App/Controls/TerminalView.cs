@@ -24,6 +24,7 @@ public sealed class TerminalView : Grid
     private readonly DispatcherTimer _findDebounce;
     private readonly DispatcherTimer _cursorTimer;
     private readonly DispatcherTimer _selectionCopyTimer;
+    private readonly DispatcherTimer _autoScrollTimer;
     private readonly DispatcherTimer _resizeDebounce;
     private int _pendingCols = 80;
     private int _pendingRows = 24;
@@ -48,10 +49,12 @@ public sealed class TerminalView : Grid
     private int _scrollOffset;
     private ITerminalSession? _session;
 
-    // 选区（视图坐标：行/列）
+    // 选区（绝对行号 0..ScrollbackCount+Rows-1 + 视图列号）：滚动时锚点跟随内容而非屏幕
     private bool _selecting;
     private bool _hasSelection;
-    private int _selStartRow, _selStartCol, _selEndRow, _selEndCol;
+    private int _selStartAbs, _selStartCol, _selEndAbs, _selEndCol;
+    private int _autoScrollDirection; // -1 拖到上边缘，0 停止，1 拖到下边缘
+    private Point _lastMousePoint;
     private int _clickCount;
     private long _lastClickTicks;
     private int _lastClickRow = -1, _lastClickCol = -1;
@@ -124,6 +127,8 @@ public sealed class TerminalView : Grid
             if (_hasSelection && TerminalSettings.CopyOnSelect)
                 CopySelection();
         };
+        _autoScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _autoScrollTimer.Tick += OnAutoScrollTick;
         _resizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _resizeDebounce.Tick += (_, _) =>
         {
@@ -140,6 +145,7 @@ public sealed class TerminalView : Grid
         {
             _cursorTimer.Stop();
             _selectionCopyTimer.Stop();
+            _autoScrollTimer.Stop();
             _resizeDebounce.Stop();
         };
 
@@ -208,11 +214,20 @@ public sealed class TerminalView : Grid
         RecalcGrid();
     }
 
-    /// <summary>聚焦输入（切换标签后自动激活终端输入）。</summary>
+    /// <summary>聚焦输入（切换标签后自动激活终端输入）。应用锁生效时拒绝聚焦。</summary>
     public void FocusInput()
     {
-        _ime.Focus();
+        if (AppLockGate.IsLocked)
+            return;
+        FocusIme();
         Keyboard.Focus(_ime);
+    }
+
+    /// <summary>终端输入宿主聚焦的统一入口，应用锁生效时不抢焦点。</summary>
+    private void FocusIme()
+    {
+        if (!AppLockGate.IsLocked)
+            _ime.Focus();
     }
 
     public static readonly DependencyProperty SessionProperty = DependencyProperty.Register(
@@ -246,6 +261,9 @@ public sealed class TerminalView : Grid
         _rowDrawingCache.Clear();
         _scrollOffset = 0;
         _hasSelection = false;
+        _selecting = false;
+        _autoScrollDirection = 0;
+        _autoScrollTimer.Stop();
         if (newSession is not null)
         {
             newSession.Model.Changed += OnModelChanged;
@@ -310,7 +328,7 @@ public sealed class TerminalView : Grid
         _cursorTimer.Start();
         RecalcCellSize();
         RecalcGrid();
-        _ime.Focus();
+        FocusIme();
     }
 
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
@@ -318,6 +336,8 @@ public sealed class TerminalView : Grid
         base.OnGotKeyboardFocus(e);
         _cursorOn = true;
         InvalidateVisual();
+        if (AppLockGate.IsLocked)
+            return;
         if (_session?.Model.FocusReporting == true && !_focusReported)
         {
             _focusReported = true;
@@ -637,26 +657,55 @@ public sealed class TerminalView : Grid
 
     private bool IsSelected(int row, int col)
     {
-        if (!_hasSelection)
+        if (!_hasSelection || !TryAbsLineForViewRow(row, out var abs))
             return false;
         var (r1, c1, r2, c2) = NormalizedSelection();
-        if (row < r1 || row > r2)
+        if (abs < r1 || abs > r2)
             return false;
-        if (row == r1 && row == r2)
+        if (abs == r1 && abs == r2)
             return col >= c1 && col <= c2;
-        if (row == r1)
+        if (abs == r1)
             return col >= c1;
-        if (row == r2)
+        if (abs == r2)
             return col <= c2;
         return true;
     }
 
     private (int, int, int, int) NormalizedSelection()
     {
-        if (_selStartRow < _selEndRow || (_selStartRow == _selEndRow && _selStartCol <= _selEndCol))
-            return (_selStartRow, _selStartCol, _selEndRow, _selEndCol);
-        return (_selEndRow, _selEndCol, _selStartRow, _selStartCol);
+        var max = Math.Max(0, MaxAbsLine);
+        var a = Math.Clamp(_selStartAbs, 0, max);
+        var b = Math.Clamp(_selEndAbs, 0, max);
+        return a < b || (a == b && _selStartCol <= _selEndCol)
+            ? (a, _selStartCol, b, _selEndCol)
+            : (b, _selEndCol, a, _selStartCol);
     }
+
+    private int MaxAbsLine
+    {
+        get
+        {
+            var model = _session?.Model;
+            return model is null ? 0 : Math.Max(0, model.ScrollbackCount + model.Rows - 1);
+        }
+    }
+
+    /// <summary>视图行 → 缓冲区绝对行；超出实际内容（滚动产生的空白行）不算有效行。</summary>
+    private bool TryAbsLineForViewRow(int row, out int abs)
+    {
+        var model = _session?.Model;
+        if (model is null)
+        {
+            abs = 0;
+            return false;
+        }
+        var raw = model.ScrollbackCount + row - _scrollOffset;
+        var max = model.ScrollbackCount + model.Rows - 1;
+        abs = Math.Clamp(raw, 0, Math.Max(0, max));
+        return raw >= 0 && raw <= max;
+    }
+
+    private int AbsLineForViewRow(int row) => TryAbsLineForViewRow(row, out var abs) ? abs : 0;
 
     private (int Row, int Col) PointToCell(Point p)
     {
@@ -671,6 +720,8 @@ public sealed class TerminalView : Grid
 
     private void SendMouse(int button, bool press, int row, int col, bool motion = false)
     {
+        if (AppLockGate.IsLocked)
+            return;
         var model = _session?.Model;
         if (model is null)
             return;
@@ -699,12 +750,16 @@ public sealed class TerminalView : Grid
 
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
+        if (AppLockGate.IsLocked)
+            return;
         if (e.OriginalSource is DependencyObject source && _findBar.IsAncestorOf(source))
             return;
-        _ime.Focus();
+        FocusIme();
         if (e.ChangedButton == MouseButton.Left)
         {
-            var (row, col) = PointToCell(e.GetPosition(this));
+            var pos = e.GetPosition(this);
+            _lastMousePoint = pos;
+            var (row, col) = PointToCell(pos);
             var clickCount = Math.Max(e.ClickCount, RegisterClickCount(row, col));
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && TryOpenLink(row, col))
             {
@@ -733,10 +788,12 @@ public sealed class TerminalView : Grid
                 return;
             }
 
-            _selStartRow = _selEndRow = row;
+            _selStartAbs = _selEndAbs = AbsLineForViewRow(row);
             _selStartCol = _selEndCol = col;
             _selecting = true;
             _hasSelection = false;
+            _autoScrollDirection = 0;
+            _autoScrollTimer.Stop();
             CaptureMouse();
             InvalidateVisual();
             e.Handled = true;
@@ -763,10 +820,13 @@ public sealed class TerminalView : Grid
 
         if (_selecting)
         {
-            var (row, col) = PointToCell(e.GetPosition(this));
-            _selEndRow = row;
+            var pos = e.GetPosition(this);
+            _lastMousePoint = pos;
+            var (row, col) = PointToCell(pos);
+            _selEndAbs = AbsLineForViewRow(row);
             _selEndCol = col;
             _hasSelection = true;
+            UpdateAutoScroll(pos);
             InvalidateVisual();
         }
         else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && _session is not null)
@@ -780,8 +840,51 @@ public sealed class TerminalView : Grid
         }
     }
 
+    /// <summary>拖到终端上下边缘时启动自动滚动，模拟 Office 的扩展选区行为。</summary>
+    private void UpdateAutoScroll(Point p)
+    {
+        if (!_selecting)
+            return;
+        var threshold = Math.Max(8, _cellHeight * 1.5);
+        var direction = p.Y <= threshold ? -1 : p.Y >= ActualHeight - threshold ? 1 : 0;
+        if (direction == _autoScrollDirection)
+            return;
+        _autoScrollDirection = direction;
+        if (direction == 0)
+            _autoScrollTimer.Stop();
+        else
+            _autoScrollTimer.Start();
+    }
+
+    private void OnAutoScrollTick(object? sender, EventArgs e)
+    {
+        var model = _session?.Model;
+        if (!_selecting || _autoScrollDirection == 0 || model is null)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+        if (model.IsAltScreen)
+            return;
+
+        // 上边缘 → 显示更早的行（offset 增大）；下边缘 → 回到较新的行（offset 减小）。
+        var next = Math.Clamp(_scrollOffset + (_autoScrollDirection < 0 ? 1 : -1), 0, model.ScrollbackCount);
+        if (next == _scrollOffset)
+            return;
+        _scrollOffset = next;
+
+        var edgeRow = _autoScrollDirection < 0 ? 0 : _rows - 1;
+        _selEndAbs = AbsLineForViewRow(edgeRow);
+        var (_, col) = PointToCell(_lastMousePoint);
+        _selEndCol = col;
+        _hasSelection = true;
+        InvalidateVisual();
+    }
+
     protected override void OnMouseUp(MouseButtonEventArgs e)
     {
+        _autoScrollDirection = 0;
+        _autoScrollTimer.Stop();
         if (_mouseCaptured && e.ChangedButton == MouseButton.Left)
         {
             var (row, col) = PointToCell(e.GetPosition(this));
@@ -797,7 +900,7 @@ public sealed class TerminalView : Grid
         {
             _selecting = false;
             ReleaseMouseCapture();
-            if (_selStartRow == _selEndRow && _selStartCol == _selEndCol)
+            if (_selStartAbs == _selEndAbs && _selStartCol == _selEndCol)
                 _hasSelection = false;
             else if (TerminalSettings.CopyOnSelect)
                 CopySelection();
@@ -886,7 +989,7 @@ public sealed class TerminalView : Grid
         var end = col;
         while (end < text.Length && IsWordChar(text[end])) end++;
 
-        _selStartRow = _selEndRow = row;
+        _selStartAbs = _selEndAbs = AbsLineForViewRow(row);
         _selStartCol = start;
         _selEndCol = Math.Max(start, end - 1);
         _selecting = false;
@@ -898,7 +1001,7 @@ public sealed class TerminalView : Grid
     private void SelectLine(int row)
     {
         var text = GetRowText(row);
-        _selStartRow = _selEndRow = row;
+        _selStartAbs = _selEndAbs = AbsLineForViewRow(row);
         _selStartCol = 0;
         _selEndCol = Math.Max(0, text.Length - 1);
         _selecting = false;
@@ -986,43 +1089,69 @@ public sealed class TerminalView : Grid
         if (!_hasSelection || _session is null)
             return string.Empty;
 
-        var (r1, c1, r2, c2) = NormalizedSelection();
-        return ExtractText(_session.Model, r1, c1, r2, c2, _scrollOffset, _cols);
+        var (a, c1, b, c2) = NormalizedSelection();
+        return ExtractTextAbs(_session.Model, a, c1, b, c2, _cols);
     }
 
+    /// <summary>复制缓冲区全部内容（回看 + 当前屏幕）。</summary>
+    public string GetAllText() => _session is null ? string.Empty : BuildAllText(_session.Model, _cols);
+
+    /// <summary>把全部终端内容写入剪贴板；无内容时保持剪贴板不变。</summary>
+    public void CopyAll()
+    {
+        var text = GetAllText();
+        if (string.IsNullOrEmpty(text))
+            return;
+        try { Clipboard.SetText(text); } catch { /* 剪贴板被占用时忽略 */ }
+    }
+
+    /// <summary>视图行签名保留给现有调用方；内部统一换算为绝对行。</summary>
+    internal static string ExtractText(TerminalModel model, int r1, int c1, int r2, int c2, int scrollOffset, int cols)
+        => ExtractTextAbs(model, model.ScrollbackCount + r1 - scrollOffset, c1,
+            model.ScrollbackCount + r2 - scrollOffset, c2, cols);
+
+    /// <summary>构造终端全部文本（回看从最旧到最新，再接当前屏幕）。</summary>
+    internal static string BuildAllText(TerminalModel model, int cols)
+        => ExtractTextAbs(model, 0, 0, Math.Max(0, model.ScrollbackCount + model.Rows - 1), Math.Max(0, cols - 1), cols)
+            .TrimEnd('\r', '\n');
+
     /// <summary>
-    /// 按逻辑行提取选中文本：终端宽度造成的软换行不插入换行符，只有真实行尾才换行，
+    /// 按逻辑行提取指定绝对行范围的文本：终端宽度造成的软换行不插入换行符，只有真实行尾才换行，
     /// 这样复制一条被回绕的长命令/路径时仍然是一整行。
     /// </summary>
-    internal static string ExtractText(TerminalModel model, int r1, int c1, int r2, int c2, int scrollOffset, int cols)
+    internal static string ExtractTextAbs(TerminalModel model, int startAbs, int startCol, int endAbs, int endCol, int cols)
     {
-        var sb = new System.Text.StringBuilder();
-        for (var row = r1; row <= r2; row++)
+        var max = Math.Max(0, model.ScrollbackCount + model.Rows - 1);
+        var a = Math.Clamp(startAbs, 0, max);
+        var b = Math.Clamp(endAbs, 0, max);
+        if (a > b)
         {
-            var baseIndex = model.ScrollbackCount + row - scrollOffset;
-            if (baseIndex < 0)
-                continue;
+            (a, b) = (b, a);
+            (startCol, endCol) = (endCol, startCol);
+        }
 
-            var fromScrollback = baseIndex < model.ScrollbackCount;
-            var line = fromScrollback
-                ? model.ScrollbackLine(model.ScrollbackCount - baseIndex)
-                : null;
+        var sb = new System.Text.StringBuilder();
+        for (var abs = a; abs <= b; abs++)
+        {
+            var fromScrollback = abs < model.ScrollbackCount;
+            var indexFromEnd = model.ScrollbackCount - abs;
+            var line = fromScrollback ? model.ScrollbackLine(indexFromEnd) : null;
 
-            var start = row == r1 ? c1 : 0;
-            var end = row == r2 ? c2 : cols - 1;
+            var start = abs == a ? startCol : 0;
+            var end = abs == b ? endCol : cols - 1;
             var rowText = new System.Text.StringBuilder();
             for (var col = start; col <= end && col < cols; col++)
             {
-                var cell = line is not null ? line[col] : model.CellAt(col, baseIndex - model.ScrollbackCount);
+                var cell = line is not null ? line[col] : model.CellAt(col, abs - model.ScrollbackCount);
                 if (cell.WideContinuation)
                     continue;
                 rowText.Append(cell.Text);
             }
 
             var wrapped = fromScrollback
-                ? model.IsScrollbackRowWrapped(model.ScrollbackCount - baseIndex)
-                : model.IsScreenRowWrapped(baseIndex - model.ScrollbackCount);
-            var isLastRow = row == r2;
+                ? model.IsScrollbackRowWrapped(indexFromEnd)
+                : model.IsScreenRowWrapped(abs - model.ScrollbackCount);
+            var isLastRow = abs == b;
             // 软换行的行末空格属于原内容，保留；真实行尾仍按长按习惯去掉尾部空白。
             var text = wrapped && !isLastRow ? rowText.ToString() : rowText.ToString().TrimEnd();
             sb.Append(text);
@@ -1049,7 +1178,7 @@ public sealed class TerminalView : Grid
         _findIndex = -1;
         UpdateFindCount();
         InvalidateVisual();
-        _ime.Focus();
+        FocusIme();
     }
 
     private void OnFindBoxKeyDown(object sender, KeyEventArgs e)
@@ -1182,7 +1311,22 @@ public sealed class TerminalView : Grid
             return;
         }
         var max = _session.Model.ScrollbackCount;
-        _scrollOffset = Math.Clamp(_scrollOffset + (e.Delta > 0 ? 3 : -3), 0, max);
+        var next = Math.Clamp(_scrollOffset + (e.Delta > 0 ? 3 : -3), 0, max);
+        if (next != _scrollOffset && _selecting)
+        {
+            // 按住左键滚轮扩展选区：终点仍是鼠标所在的屏幕位置，换算成滚动后的绝对行。
+            var pos = e.GetPosition(this);
+            _lastMousePoint = pos;
+            var (row, col) = PointToCell(pos);
+            _scrollOffset = next;
+            _selEndAbs = AbsLineForViewRow(row);
+            _selEndCol = col;
+            _hasSelection = true;
+        }
+        else
+        {
+            _scrollOffset = next;
+        }
         InvalidateVisual();
         e.Handled = true;
     }
@@ -1240,6 +1384,12 @@ public sealed class TerminalView : Grid
 
     private void OnImePreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 应用锁窗口存在期间，禁止把任何键盘输入转发到 SSH / 本地终端。
+        if (AppLockGate.IsLocked)
+        {
+            e.Handled = true;
+            return;
+        }
         if (_scrollOffset != 0)
         {
             _scrollOffset = 0;
@@ -1278,6 +1428,8 @@ public sealed class TerminalView : Grid
 
     private void Paste()
     {
+        if (AppLockGate.IsLocked)
+            return;
         try
         {
             if (!Clipboard.ContainsText())
@@ -1305,6 +1457,8 @@ public sealed class TerminalView : Grid
 
     private void ClearScreen()
     {
+        if (AppLockGate.IsLocked)
+            return;
         _session?.Model.ClearMainBuffer();
         _scrollOffset = 0;
         InvalidateVisual();
@@ -1313,6 +1467,12 @@ public sealed class TerminalView : Grid
 
     private void OnImeTextInput(object sender, TextCompositionEventArgs e)
     {
+        if (AppLockGate.IsLocked)
+        {
+            _ime.Text = string.Empty;
+            e.Handled = true;
+            return;
+        }
         var text = FilterInput(e.Text);
         if (string.IsNullOrEmpty(text))
             return;

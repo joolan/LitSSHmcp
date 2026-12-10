@@ -82,6 +82,39 @@ public class MarkdownRendererTests
     });
 
     [Fact]
+    public void Single_newlines_are_soft_breaks_inside_one_paragraph() => OnSta(() =>
+    {
+        // 模型用单换行排版时，不能再把每行拆成独立段落（截图里 **13 / %**（99 被拦腰换行）。
+        var doc = MarkdownRenderer.Render("第一行\n第二行\n正常）。## 已执行完成 **13%**（99G 已用）");
+
+        var paragraph = Assert.Single(doc.Blocks.OfType<Paragraph>());
+        var text = new TextRange(paragraph.ContentStart, paragraph.ContentEnd).Text;
+        Assert.Equal("第一行 第二行 正常）。## 已执行完成 13%（99G 已用）", text);
+    });
+
+    [Fact]
+    public void Blank_lines_still_start_new_paragraphs() => OnSta(() =>
+    {
+        var doc = MarkdownRenderer.Render("第一段\n\n第二段");
+
+        var paragraphs = doc.Blocks.OfType<Paragraph>().ToList();
+        Assert.Equal(2, paragraphs.Count);
+        Assert.Equal("第一段", new TextRange(paragraphs[0].ContentStart, paragraphs[0].ContentEnd).Text);
+        Assert.Equal("第二段", new TextRange(paragraphs[1].ContentStart, paragraphs[1].ContentEnd).Text);
+    });
+
+    [Fact]
+    public void Soft_breaks_do_not_swallow_tables_or_lists() => OnSta(() =>
+    {
+        var doc = MarkdownRenderer.Render("说明文字\n- 项目一\n- 项目二\n\n| 名称 | 值 |\n|---|---|\n| a | 1 |");
+
+        Assert.Contains(doc.Blocks.OfType<Paragraph>(), p =>
+            new TextRange(p.ContentStart, p.ContentEnd).Text.Trim() == "说明文字");
+        Assert.Contains(doc.Blocks.OfType<System.Windows.Documents.List>(), _ => true);
+        Assert.Single(doc.Blocks.OfType<Table>());
+    });
+
+    [Fact]
     public void Renders_heading_and_bold() => OnSta(() =>
     {
         var doc = MarkdownRenderer.Render("# 标题\n\n这是 **重点** 内容");

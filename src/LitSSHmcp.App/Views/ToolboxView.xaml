@@ -30,6 +30,37 @@
             <Setter Property="Background" Value="{DynamicResource AppAccentSubtleBrush}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <Style x:Key="LiveBadgeStyle" TargetType="Border">
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="Padding" Value="6,1"/>
+            <Setter Property="Background" Value="{DynamicResource AppSurfaceAltBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="LiveDotStyle" TargetType="Ellipse">
+            <Setter Property="Width" Value="6"/>
+            <Setter Property="Height" Value="6"/>
+            <Setter Property="Fill" Value="{DynamicResource AppSuccessBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding LiveStateKey}" Value="Expiring">
+                    <Setter Property="Fill" Value="{DynamicResource AppWarningBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LiveStateKey}" Value="Error">
+                    <Setter Property="Fill" Value="{DynamicResource AppDangerBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="LiveTextStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9"/>
+            <Setter Property="Foreground" Value="{DynamicResource AppSuccessBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding LiveStateKey}" Value="Expiring">
+                    <Setter Property="Foreground" Value="{DynamicResource AppWarningBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LiveStateKey}" Value="Error">
+                    <Setter Property="Foreground" Value="{DynamicResource AppDangerBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="ViewToggleButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{DynamicResource AppTextSecondaryBrush}"/>
@@ -134,6 +165,32 @@
         <DockPanel Grid.Row="1" Margin="2,0,2,8">
             <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AppTextSecondaryBrush}"
                        FontSize="{DynamicResource AppFontSizeMicro}" VerticalAlignment="Center"/>
+            <Border DockPanel.Dock="Right" Margin="8,0,0,0" Padding="4,2"
+                    Background="{DynamicResource AppSurfaceAltBrush}" CornerRadius="8"
+                    Visibility="{Binding HasRunningServices, Converter={StaticResource BoolToVis}}"
+                    ToolTip="点击服务名称打开对应工具窗口">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="运行中" FontSize="9" Margin="2,0,6,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource AppSuccessBrush}"/>
+                    <ItemsControl ItemsSource="{Binding RunningServices}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Content="{Binding ChipText}" ToolTip="{Binding Detail}"
+                                        FontSize="9" Padding="6,1" Margin="0,0,4,0"
+                                        Background="Transparent" BorderThickness="0" Cursor="Hand"
+                                        Foreground="{DynamicResource AppTextSecondaryBrush}"
+                                        Command="{Binding DataContext.OpenBuiltinStatusCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding BuiltinId}"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
         </DockPanel>
 
         <Grid Grid.Row="2">
@@ -231,6 +288,14 @@
                                             </StackPanel>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                                            <Border Style="{StaticResource LiveBadgeStyle}"
+                                                    Visibility="{Binding HasLiveStatus, Converter={StaticResource BoolToVis}}"
+                                                    ToolTip="{Binding LiveDetail}">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Ellipse Style="{StaticResource LiveDotStyle}" Margin="0,0,4,0"/>
+                                                    <TextBlock Text="{Binding LiveBadgeText}" Style="{StaticResource LiveTextStyle}"/>
+                                                </StackPanel>
+                                            </Border>
                                             <ui:SymbolIcon Symbol="Pin24" FontSize="12" Margin="0,2,2,0"
                                                            Foreground="{DynamicResource AppWarningBrush}">
                                                 <ui:SymbolIcon.Style>
@@ -299,6 +364,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <Border Width="32" Height="32" CornerRadius="7"
                                             Background="{DynamicResource AppSurfaceAltBrush}">
@@ -338,7 +404,16 @@
                                         <TextBlock Text="{Binding Group}" FontSize="9"
                                                    Foreground="{DynamicResource AppTextSecondaryBrush}"/>
                                     </Border>
-                                    <ui:SymbolIcon Grid.Column="4" Symbol="Pin24" FontSize="12" Margin="8,0,4,0"
+                                    <Border Grid.Column="4" Style="{StaticResource LiveBadgeStyle}"
+                                            Margin="6,0,0,0"
+                                            Visibility="{Binding HasLiveStatus, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="{Binding LiveDetail}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Style="{StaticResource LiveDotStyle}" Margin="0,0,4,0"/>
+                                            <TextBlock Text="{Binding LiveBadgeText}" Style="{StaticResource LiveTextStyle}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ui:SymbolIcon Grid.Column="5" Symbol="Pin24" FontSize="12" Margin="8,0,4,0"
                                                    VerticalAlignment="Center"
                                                    Foreground="{DynamicResource AppWarningBrush}">
                                         <ui:SymbolIcon.Style>
@@ -352,7 +427,7 @@
                                             </Style>
                                         </ui:SymbolIcon.Style>
                                     </ui:SymbolIcon>
-                                    <Button Grid.Column="5" Padding="2,0" Width="24" Height="22"
+                                    <Button Grid.Column="6" Padding="2,0" Width="24" Height="22"
                                             Background="Transparent" BorderThickness="0" Click="OnMoreClick"
                                             ToolTip="更多操作">
                                         <ui:SymbolIcon Symbol="MoreHorizontal24" FontSize="14"/>

@@ -3,10 +3,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using LitSSHmcp.App.Services;
 using LitSSHmcp.App.Services.Toolbox;
 using LitSSHmcp.App.ViewModels;
-using LitSSHmcp.App.Views.Tools;
 
 namespace LitSSHmcp.App.Views;
 
@@ -14,22 +14,10 @@ public partial class ToolboxView : UserControl
 {
     private const string ToolboxDragFormat = "LitSshToolboxItem";
     private ToolboxViewModel? _viewModel;
-    private HostsEditorWindow? _hostsWindow;
-    private PasswordGeneratorWindow? _passwordWindow;
-    private EncryptedVaultWindow? _vaultWindow;
-    private PasswordVaultWindow? _passwordVaultWindow;
-    private CertificateToolWindow? _certificateWindow;
-    private TextCodecToolWindow? _textCodecWindow;
-    private SshKeyToolWindow? _sshKeyWindow;
-    private LocalPortToolWindow? _localPortWindow;
-    private WakeOnLanToolWindow? _wakeOnLanWindow;
-    private ProxyToolWindow? _proxyWindow;
-    private DnsToolWindow? _dnsWindow;
-    private FileServerToolWindow? _fileServerWindow;
-    private EnvironmentVariablesWindow? _environmentVariablesWindow;
     private ToolboxItemViewModel? _dragItem;
     private ToolboxItemViewModel? _dropTarget;
     private Point _dragStart;
+    private DispatcherTimer? _liveTimer;
 
     public ToolboxView()
     {
@@ -63,10 +51,19 @@ public partial class ToolboxView : UserControl
             ? Visibility.Collapsed
             : Visibility.Visible;
         _ = _viewModel?.LoadAsync();
+
+        // 服务状态由工具窗口内的后台单例维护，工具箱页面不可见时无需轮询。
+        _liveTimer?.Stop();
+        _liveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _liveTimer.Tick += (_, _) => _viewModel?.RefreshLiveStatus();
+        _viewModel?.RefreshLiveStatus();
+        _liveTimer.Start();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _liveTimer?.Stop();
+        _liveTimer = null;
         if (_viewModel is not null)
             _viewModel.BuiltinRequested -= OnBuiltinRequested;
     }
@@ -83,186 +80,8 @@ public partial class ToolboxView : UserControl
 
     private void OnBuiltinRequested(string id)
     {
-        if (string.Equals(id, "hosts", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_hostsWindow is { IsLoaded: true })
-            {
-                _hostsWindow.Activate();
-                return;
-            }
-
-            _hostsWindow = new HostsEditorWindow { Owner = Window.GetWindow(this) };
-            _hostsWindow.Closed += (_, _) => _hostsWindow = null;
-            _hostsWindow.Show();
-            return;
-        }
-
-        if (string.Equals(id, "password", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_passwordWindow is { IsLoaded: true })
-            {
-                _passwordWindow.Activate();
-                return;
-            }
-
-            _passwordWindow = new PasswordGeneratorWindow { Owner = Window.GetWindow(this) };
-            _passwordWindow.Closed += (_, _) => _passwordWindow = null;
-            _passwordWindow.Show();
-            return;
-        }
-
-        if (string.Equals(id, "vault", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_vaultWindow is { IsLoaded: true })
-            {
-                _vaultWindow.Activate();
-                return;
-            }
-
-            try
-            {
-                _vaultWindow = new EncryptedVaultWindow { Owner = Window.GetWindow(this) };
-                _vaultWindow.Closed += (_, _) => _vaultWindow = null;
-                _vaultWindow.Show();
-                _vaultWindow.Activate();
-            }
-            catch (Exception ex)
-            {
-                _vaultWindow = null;
-                new UserDialogService().Error("打开加密文件柜失败：" + ex.Message, "工具箱");
-            }
-            return;
-        }
-
-        if (string.Equals(id, "password-vault", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_passwordVaultWindow is { IsLoaded: true })
-            {
-                _passwordVaultWindow.Activate();
-                return;
-            }
-
-            try
-            {
-                _passwordVaultWindow = new PasswordVaultWindow { Owner = Window.GetWindow(this) };
-                _passwordVaultWindow.Closed += (_, _) => _passwordVaultWindow = null;
-                _passwordVaultWindow.Show();
-                _passwordVaultWindow.Activate();
-            }
-            catch (Exception ex)
-            {
-                _passwordVaultWindow = null;
-                new UserDialogService().Error("打开密码保管箱失败：" + ex.Message, "工具箱");
-            }
-        }
-        if (string.Equals(id, "certificate", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_certificateWindow is { IsLoaded: true })
-            {
-                _certificateWindow.Activate();
-                return;
-            }
-
-            _certificateWindow = new CertificateToolWindow { Owner = Window.GetWindow(this) };
-            _certificateWindow.Closed += (_, _) => _certificateWindow = null;
-            _certificateWindow.Show();
-        }
-        if (string.Equals(id, "text-codec", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_textCodecWindow is { IsLoaded: true })
-            {
-                _textCodecWindow.Activate();
-                return;
-            }
-
-            _textCodecWindow = new TextCodecToolWindow { Owner = Window.GetWindow(this) };
-            _textCodecWindow.Closed += (_, _) => _textCodecWindow = null;
-            _textCodecWindow.Show();
-        }
-        if (string.Equals(id, "ssh-key", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_sshKeyWindow is { IsLoaded: true })
-            {
-                _sshKeyWindow.Activate();
-                return;
-            }
-
-            _sshKeyWindow = new SshKeyToolWindow { Owner = Window.GetWindow(this) };
-            _sshKeyWindow.Closed += (_, _) => _sshKeyWindow = null;
-            _sshKeyWindow.Show();
-        }
-        if (string.Equals(id, "local-port", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_localPortWindow is { IsLoaded: true })
-            {
-                _localPortWindow.Activate();
-                return;
-            }
-
-            _localPortWindow = new LocalPortToolWindow { Owner = Window.GetWindow(this) };
-            _localPortWindow.Closed += (_, _) => _localPortWindow = null;
-            _localPortWindow.Show();
-        }
-        if (string.Equals(id, "wake-on-lan", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_wakeOnLanWindow is { IsLoaded: true })
-            {
-                _wakeOnLanWindow.Activate();
-                return;
-            }
-
-            _wakeOnLanWindow = new WakeOnLanToolWindow { Owner = Window.GetWindow(this) };
-            _wakeOnLanWindow.Closed += (_, _) => _wakeOnLanWindow = null;
-            _wakeOnLanWindow.Show();
-        }
-        if (string.Equals(id, "http-proxy", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_proxyWindow is { IsLoaded: true })
-            {
-                _proxyWindow.Activate();
-                return;
-            }
-
-            _proxyWindow = new ProxyToolWindow { Owner = Window.GetWindow(this) };
-            _proxyWindow.Closed += (_, _) => _proxyWindow = null;
-            _proxyWindow.Show();
-        }
-        if (string.Equals(id, "dns-server", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_dnsWindow is { IsLoaded: true })
-            {
-                _dnsWindow.Activate();
-                return;
-            }
-
-            _dnsWindow = new DnsToolWindow { Owner = Window.GetWindow(this) };
-            _dnsWindow.Closed += (_, _) => _dnsWindow = null;
-            _dnsWindow.Show();
-        }
-        if (string.Equals(id, "file-server", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_fileServerWindow is { IsLoaded: true })
-            {
-                _fileServerWindow.Activate();
-                return;
-            }
-
-            _fileServerWindow = new FileServerToolWindow { Owner = Window.GetWindow(this) };
-            _fileServerWindow.Closed += (_, _) => _fileServerWindow = null;
-            _fileServerWindow.Show();
-        }
-        if (string.Equals(id, "environment-variables", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_environmentVariablesWindow is { IsLoaded: true })
-            {
-                _environmentVariablesWindow.Activate();
-                return;
-            }
-
-            _environmentVariablesWindow = new EnvironmentVariablesWindow { Owner = Window.GetWindow(this) };
-            _environmentVariablesWindow.Closed += (_, _) => _environmentVariablesWindow = null;
-            _environmentVariablesWindow.Show();
-        }
+        if (_viewModel?.BuiltinWindows.Open(id, Window.GetWindow(this)) is not true)
+            new UserDialogService().Warn($"未识别的内置工具：{id}", "工具箱");
     }
 
     private void OnAdd(object sender, RoutedEventArgs e)

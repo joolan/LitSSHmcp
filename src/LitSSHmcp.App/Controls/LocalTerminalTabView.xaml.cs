@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 
 namespace LitSSHmcp.App.Controls;
@@ -12,4 +13,6 @@ public partial class LocalTerminalTabView : UserControl
 
     /// <summary>聚焦终端输入（切换标签后调用）。</summary>
     public void FocusInput() => Terminal.FocusInput();
+
+    private void OnCopyAll(object sender, RoutedEventArgs e) => Terminal.CopyAll();
 }

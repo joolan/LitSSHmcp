@@ -646,6 +646,9 @@ public partial class App : Application
             return;
         }
 
+        // 应用锁生效期间新建的窗口同样禁用（锁窗口创建前已存在的窗口由 AppLockWindowScope 处理）。
+        AppLockWindowScope.DisableWindow(window);
+
         // 任务栏/系统标题栏：用 ico 中最大帧，避免 BitmapImage 默认取 16x16 导致图标过小。
         if (window.Icon is null && WindowIcon.Value is { } windowIcon)
         {

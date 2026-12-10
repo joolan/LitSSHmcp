@@ -1,3 +1,5 @@
+using System.IO;
+using System.Reflection;
 using LitSSHmcp.App.ViewModels;
 using LitSSHmcp.Core.Models;
 using LitSSHmcp.Core.Services.Resource;
@@ -74,5 +76,77 @@ Swap:          2000         500
             Assert.Contains(ResourceMetric.Disk, analyzeMetrics);
             Assert.Contains(ResourceMetric.Memory, aiMetrics);
         });
+    }
+
+    [Fact]
+    public async Task Refresh_lists_all_real_partitions_and_filters_pseudo_filesystems()
+    {
+        var output = """
+==OS==
+Debian GNU/Linux 12
+==KERNEL==
+6.1.0
+==LOAD==
+0.10 0.20 0.30 1/100 1
+==STAT==
+cpu  1 0 1 1 0 0 0 0 0 0
+==MEM==
+Mem:           1000        500        500         0          0        500
+==DISK==
+Filesystem 1024-blocks Used Available Capacity Mounted on
+udev 8000 0 8000 0% /dev
+tmpfs 1600 100 1500 7% /run
+/dev/sda1 104857600 89128960 15728640 85% /
+/dev/sdb1 209715200 52428800 157286400 25% /data
+tmpfs 8000 0 8000 0% /dev/shm
+overlay 100 50 50 50% /var/lib/docker/overlay2/abc
+==UP==
+100.00 1.00
+==CPU==
+4
+""";
+        var ssh = new FakeSshService { OutputResolver = _ => output };
+        var viewModel = new ServerMonitorViewModel(
+            new SshServerConfig { Name = "db01", Host = "127.0.0.1" }, ssh);
+
+        await StaTest.RunAsync(async () => await viewModel.RefreshAsync());
+
+        Assert.Equal(2, viewModel.Disks.Count);
+        Assert.Equal("/", viewModel.Disks[0].Mount);
+        Assert.Equal(85, viewModel.Disks[0].UsedPercent);
+        Assert.Equal("/data", viewModel.Disks[1].Mount);
+        Assert.Equal(25, viewModel.Disks[1].UsedPercent);
+        Assert.Equal(85, viewModel.DiskPercent);
+        Assert.Contains("GB", viewModel.Disks[0].DisplayText);
+        Assert.Contains("/dev/sda1", viewModel.Disks[0].TooltipText);
+    }
+
+    [Fact]
+    public void Monitor_collects_full_df_and_binds_disk_list()
+    {
+        var command = (string)typeof(ServerMonitorViewModel)
+            .GetField("Command", BindingFlags.NonPublic | BindingFlags.Static)!
+            .GetValue(null)!;
+        Assert.Contains("df -P;", command);
+        Assert.DoesNotContain("df -P /", command);
+
+        var root = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(root,
+            "src", "LitSSHmcp.App", "Views", "ServerMonitorWindow.xaml"));
+        Assert.Contains("ItemsSource=\"{Binding Disks}\"", xaml);
+        Assert.DoesNotContain("磁盘 (/)", xaml);
+        Assert.Contains("Binding UsedPercent", xaml);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "src", "LitSSHmcp.App")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("找不到仓库根目录（src/LitSSHmcp.App）");
     }
 }

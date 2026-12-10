@@ -12,11 +12,16 @@ public sealed class ToolboxQuickLaunchViewModel : INotifyPropertyChanged
     private readonly IUserDialogService _dialogs;
     private readonly List<ToolboxItemViewModel> _all = new();
 
-    public ToolboxQuickLaunchViewModel(ToolboxService service, IUserDialogService dialogs)
+    public ToolboxQuickLaunchViewModel(ToolboxService service, IUserDialogService dialogs,
+        ToolboxBuiltinWindowLauncher? builtinWindows = null)
     {
         _service = service;
         _dialogs = dialogs;
+        BuiltinWindows = builtinWindows ?? new ToolboxBuiltinWindowLauncher();
     }
+
+    /// <summary>与主界面共享的内置工具窗口分发器。</summary>
+    public ToolboxBuiltinWindowLauncher BuiltinWindows { get; }
 
     public event Action<string>? BuiltinRequested;
 

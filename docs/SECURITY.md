@@ -5,6 +5,7 @@
 ## 安全模型
 
 - **应用锁（启动密码门卫）**：可为本程序设置启动密码（设置 → 安全设置 → 应用锁），每次打开需输入密码或用 **Windows Hello**（指纹/PIN）解锁才能进入主界面；跟随 **Windows 锁屏**（Win+L 离开后回来重新上锁）；密码经 **PBKDF2-SHA256** 校验、哈希经 DPAPI 加密落盘（明文不落盘），解锁/设置结果写入审计日志。定位是**防他人随手拿到电脑直接操作的门卫，不是凭据金库**（凭据本身仍由 DPAPI 保护；忘记密码可删除 `config.json` 中 `appLock` 节点重置）
+- **明文配置导出闸门**：设置 → 导入/导出 →「导出明文配置…」用于跨机迁移，导出的是 DPAPI 解密后的全部密码与密钥。前置条件：已设置解锁密码（用严格配置读取判断，配置损坏时拒绝而非 fail-open）；点击后须保持本程序**连续运行 24 小时**（计时以 `Environment.TickCount64` 单调时钟为准，改系统时间无效，睡眠期间继续累计）；满足后进入 **30 分钟窗口期**，每次导出都要重新输入并校验解锁密码，连续 **5 次错误**或退出程序即重置，需重新点击并再等 24 小时。闸门状态**只存内存**，不写磁盘，重启进程自然归零。明文导出**不包含**应用锁哈希/盐；明文导入不校验密码但保留本机解锁密码，并可选一键备份当前配置。注意：这是提高临时接触门槛，内存闸门防不了管理员权限下的进程内存篡改；明文文件本身不受 DPAPI 保护，导出后应妥善保管并及时删除。
 - **全局开关**：安全设置中的「启用 MCP 服务」关闭后**拒绝所有工具调用**（`security.enabled`，按配置热生效、无需重启）
 - **禁止命令列表**：直接拒绝执行危险命令
 - **敏感命令列表**：弹出桌面窗口提示用户确认后执行
@@ -21,7 +22,7 @@
 - **按目标限流**：单服务器 / 数据源的并发数与每分钟调用上限（`security.limits`）
 - **SSH 连接复用池**：每服务器复用一条 SSH 连接、执行完不断开、空闲自动断开（`connectionPool.*`；默认开、空闲 300s、每服务器 1 条），避免 AI / 密集调用反复"连-断"触发目标机登录告警
 - **凭据隔离**：数据库 / SSH 账号密码仅保存在本机（DPAPI 加密落盘），任何 MCP 工具的入参与出参都不包含密码，AI 智能体只能通过 `datasourceId` 引用数据源
-- **SQL 安全过滤**：`mysql_query` / `postgres_query` 及通用 `sql_query` 仅允许只读语句；`mysql_execute` / `postgres_execute` / 通用 `sql_execute`（MySQL / PostgreSQL / SQL Server）中，无 WHERE 的 DELETE / UPDATE、DROP TABLE / DATABASE、GRANT 等直接拒绝，其余敏感写语句需桌面确认。SQL Server 特有高危语句 `EXEC xp_cmdshell` / `sp_executesql` / `sp_OACreate` / `OPENROWSET` / `OPENDATASOURCE` / `OPENQUERY` / `BULK INSERT` / 链接服务器 / `WAITFOR DELAY` 一律硬拦截（读写通道均拦）；多语句（含 `GO` 批处理）直接拒绝，方括号标识符 `[a;b]` 不再被误拆。闸门是应用层约束，不是数据库权限边界——建议为 AI 会话单独配置只读数据库账号
+- **SQL 安全过滤**：`mysql_query` / `postgres_query` 及通用 `sql_query` 仅允许只读语句；`mysql_execute` / `postgres_execute` / 通用 `sql_execute`（MySQL / PostgreSQL / SQL Server）中，无 WHERE 的 DELETE / UPDATE、DROP TABLE / DATABASE、GRANT 等直接拒绝，其余敏感写语句需桌面确认。SQL Server 特有高危语句 `EXEC xp_cmdshell` / `sp_executesql` / `sp_OACreate` / `OPENROWSET` / `OPENDATASOURCE` / `OPENQUERY` / `BULK INSERT` / 链接服务器 / `WAITFOR DELAY` 一律硬拦截（读写通道均拦）；多语句（含 `GO` 批处理）直接拒绝，方括号标识符 `[a;b]` 不再被误拆。规则匹配前统一归一化 SQL：字面量与 `--` / `#` / `/* */` 注释折叠为空白（阻止 `REPLACE/**/INTO`、`REPLACE #↵INTO` 之类拆词绕过），MySQL / MariaDB 版本注释（`/*!…*/`、`/*M!…*/`）只去掉标记而**保留 body 参与匹配**（其中的 SQL 在服务端满足版本时真的会执行），`LOAD_FILE(…)` 与 `LOAD FILE(…)` 一律硬拦截。闸门是应用层约束，不是数据库权限边界——建议为 AI 会话单独配置只读数据库账号
 - **SQL Server 数据源（本期仅 SQL 账号）**：仅支持用户名/密码认证，不做 Windows 集成认证；`sslMode` 映射为 Encrypt/TrustServerCertificate，经 SSH 隧道时强制信任证书并禁用连接池。对象浏览用 `sys.*` catalog，执行计划用 `SET SHOWPLAN_XML ON`（finally 复位，避免会话污染）
 - **SQLite 本机文件**：数据源指向本机 `.db/.sqlite/.sqlite3` 文件。AI 会话与工作台读路径强制以 `Mode=ReadOnly` 打开（引擎级兜底），仅工作台显式勾选写入模式且数据源非只读时才 `Mode=ReadWrite`（仍走闸门/确认/审计）。`load_extension` / `ATTACH` / 写类 PRAGMA 等由闸门拦截，默认配置为只读数据源
 - **SQLite 远程 SSH 文件（第一期只读）**：远程路径固定为数据源配置的绝对路径（不从查询参数接收任意路径）；可选的 `remoteSqlite3Path` 也必须是绝对路径并拒绝 `..`/换行，留空时使用 PATH；通过 SSH 在目标机执行只读 `sqlite3`，使用 URI `file:...?mode=ro` + `PRAGMA query_only=ON`，并硬拦截 sqlite3 点命令、`ATTACH`/`DETACH`、`readfile`/`writefile`、`load_extension`、`VACUUM` 与写类 PRAGMA。MCP `sql_execute` 对 SQLite 仍返回 `unsupported_type`；远程数据源同时要求 `ds:<id>` 与 `ssh:<serverId>` 授权，查询写入 SQL 审计

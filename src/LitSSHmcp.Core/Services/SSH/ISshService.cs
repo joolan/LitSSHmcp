@@ -23,6 +23,23 @@ public interface ISshService
     Task<FileTransferResult> DownloadFileAsync(SshServerConfig server, string remotePath, string localPath, IProgress<FileTransferProgress>? progress = null, CancellationToken ct = default);
     Task<RemoteFileListResult> ListRemoteFilesAsync(SshServerConfig server, string remotePath, CancellationToken ct = default);
 
+    /// <summary>
+    /// 纯 SFTP 列目录：不执行任何 shell 命令（不用 ls 补属主、不在失败时回退 exec）。
+    /// 供无 shell 权限账号（如 /sbin/nologin、受限网关）的文件管理使用——这类账号的
+    /// exec 请求往往挂起直到超时，会占满连接池并拖垮后续的 SFTP 调用。
+    /// 默认实现保持与 ListRemoteFilesAsync 一致，兼容既有测试替身。
+    /// </summary>
+    Task<RemoteFileListResult> ListRemoteFilesSftpOnlyAsync(SshServerConfig server, string remotePath, CancellationToken ct = default)
+        => ListRemoteFilesAsync(server, remotePath, ct);
+
+    /// <summary>
+    /// 通过 SFTP 解析登录后的 home 目录：用 ListDirectory(".") 返回项的绝对路径反推，
+    /// 不执行 printf/echo 等 shell 命令。失败返回 null，调用方回退到 "."。
+    /// 默认实现返回 null，兼容既有测试替身。
+    /// </summary>
+    Task<string?> ResolveHomeViaSftpAsync(SshServerConfig server, CancellationToken ct = default)
+        => Task.FromResult<string?>(null);
+
     /// <summary>远程路径是否存在（文件或目录）。</summary>
     Task<bool> RemoteFileExistsAsync(SshServerConfig server, string remotePath, CancellationToken ct = default);
 

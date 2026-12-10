@@ -15,7 +15,10 @@ public enum AppLockPasswordDialogMode
     Change,
 
     /// <summary>仅验证当前密码（关闭应用锁等敏感操作前）。</summary>
-    Verify
+    Verify,
+
+    /// <summary>只取输入的密码，不在对话框内校验（由调用方统计失败次数）。</summary>
+    Prompt
 }
 
 /// <summary>
@@ -29,6 +32,10 @@ public partial class AppLockPasswordDialog : FluentWindow
     private int _failCount;
     private bool _busy;
     private bool _success;
+    private bool _accepted;
+
+    /// <summary>Prompt 模式下用户输入的密码；不落盘、只在内存中交给调用方。</summary>
+    public string EnteredPassword { get; private set; } = string.Empty;
 
     private AppLockPasswordDialog(AppLockService lockService, AppLockPasswordDialogMode mode)
     {
@@ -46,6 +53,15 @@ public partial class AppLockPasswordDialog : FluentWindow
                 HeaderText.Text = "修改应用锁密码";
                 OkButton.Content = "修改";
                 break;
+            case AppLockPasswordDialogMode.Prompt:
+                HeaderText.Text = "验证解锁密码";
+                NewLabel.Visibility = Visibility.Collapsed;
+                NewBox.Visibility = Visibility.Collapsed;
+                ConfirmLabel.Visibility = Visibility.Collapsed;
+                ConfirmBox.Visibility = Visibility.Collapsed;
+                OkButton.Content = "验证";
+                Height = 240;
+                break;
             default:
                 HeaderText.Text = "验证当前密码";
                 NewLabel.Visibility = Visibility.Collapsed;
@@ -57,8 +73,9 @@ public partial class AppLockPasswordDialog : FluentWindow
                 break;
         }
 
-        Loaded += (_, _) => (_mode == AppLockPasswordDialogMode.Verify ? OldBox : NewBox).Focus();
-        Closing += (_, e) => { if (_busy) e.Cancel = true; };
+        Loaded += (_, _) => (_mode is AppLockPasswordDialogMode.Verify or AppLockPasswordDialogMode.Prompt ? OldBox : NewBox).Focus();
+        // 提交中禁止用户误关；但成功路径是通过 Close() 主动关闭，不能被自己拦住。
+        Closing += (_, e) => { if (_busy && !_accepted) e.Cancel = true; };
     }
 
     /// <summary>模态显示。true=操作成功。</summary>
@@ -69,6 +86,17 @@ public partial class AppLockPasswordDialog : FluentWindow
             dialog.Owner = owner;
         dialog.ShowDialog();
         return dialog._success;
+    }
+
+    /// <summary>只取密码、不在此校验；返回 null 表示用户取消。</summary>
+    public static string? Prompt(Window? owner, string header, AppLockService lockService)
+    {
+        var dialog = new AppLockPasswordDialog(lockService, AppLockPasswordDialogMode.Prompt);
+        dialog.HeaderText.Text = header;
+        if (owner is not null)
+            dialog.Owner = owner;
+        dialog.ShowDialog();
+        return dialog._success ? dialog.EnteredPassword : null;
     }
 
     private void OnOk(object sender, RoutedEventArgs e) =>
@@ -87,9 +115,25 @@ public partial class AppLockPasswordDialog : FluentWindow
         if (_busy)
             return;
         _busy = true;
+        _accepted = false;
         OkButton.IsEnabled = false;
         try
         {
+            if (_mode == AppLockPasswordDialogMode.Prompt)
+            {
+                var password = OldBox.Password;
+                if (string.IsNullOrEmpty(password))
+                {
+                    ErrorText.Text = "请输入密码。";
+                    return;
+                }
+                EnteredPassword = password;
+                _success = true;
+                _accepted = true;
+                Close();
+                return;
+            }
+
             if (_mode == AppLockPasswordDialogMode.Verify)
             {
                 var password = OldBox.Password;
@@ -103,6 +147,7 @@ public partial class AppLockPasswordDialog : FluentWindow
                 if (await _lockService.VerifyAsync(password))
                 {
                     _success = true;
+                    _accepted = true;
                     Close();
                 }
                 else
@@ -151,6 +196,7 @@ public partial class AppLockPasswordDialog : FluentWindow
 
             await _lockService.SetPasswordAsync(newPassword);
             _success = true;
+            _accepted = true;
             Close();
         }
         catch (Exception ex)

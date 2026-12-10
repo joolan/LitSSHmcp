@@ -29,7 +29,8 @@ public class SqlFilterConfig
         @"\bflush\s+privileges\b",
         @"\bshutdown\b",
         @"\binto\s+(outfile|dumpfile)\b",
-        @"\bload\s+file\s*\(",
+        // LOAD_FILE 是下划线形式；[_\s]+ 同时覆盖 LOAD_FILE( / LOAD FILE( / LOAD/**/FILE(（注释折叠后）。
+        @"\bload[_\s]+file\s*\(",
         @"\bdelete\s+from\b(?![^;]*\bwhere\b)",
         @"\bupdate\b(?![^;]*\bwhere\b)",
         @"\breplace\s+into\b",
@@ -103,8 +104,9 @@ public class SqlFilterConfig
     private Regex[]? _compiledSensitive;
 
     /// <summary>
-    /// 把字面量与注释替换为空白后再做规则匹配。必须先用 <see cref="SanitizeForPatterns"/> 清洗，
-    /// 否则 PostgreSQL dollar-quote（$$…$$ / $tag$…$tag$）里的文本会被当成代码：
+    /// 归一化 SQL 后再做规则匹配：字面量、普通注释（-- / # / /* */）折叠为空白，
+    /// MySQL / MariaDB 版本注释（/*!…*/、/*M!…*/）只去掉标记并保留 body 参与匹配。
+    /// 必须先清洗，否则 PostgreSQL dollar-quote（$$…$$ / $tag$…$tag$）里的文本会被当成代码：
     /// <c>SELECT $$sleep(1)$$</c> 误报告警、<c>SELECT $$DELETE FROM t$$</c> 误判 Sensitive。
     /// 方括号 [name] 刻意不剥离——SQL Server 允许用 [xp_cmdshell] 调用扩展存储过程，
     /// 剥掉标识符会制造绕过口。
@@ -122,8 +124,16 @@ public class SqlFilterConfig
         // 2) 单引号字符串：同时支持 SQL 标准的 '' 与 MySQL 的反斜杠转义
         code = Regex.Replace(code, @"'(?:''|\\.|[^'\\])*'", " ", RegexOptions.Singleline);
 
-        // 3) 注释
-        code = Regex.Replace(code, @"--[^\n]*|/\*[\s\S]*?\*/", " ", RegexOptions.Singleline);
+        // 3) MySQL / MariaDB 版本注释（/*!50000 DROP TABLE x*/、/*M!...*/）：
+        //    服务端版本满足时其中的 SQL 真的会执行，必须保留 body 参与规则匹配；
+        //    若整段丢弃，/*!50000 DROP TABLE x*/ 就会变成空白而绕过所有黑名单。
+        code = Regex.Replace(code, @"/\*(?:!|M!)\d*([\s\S]*?)\*/", " $1 ",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+        // 4) 其余注释折叠成空白（不是删除）：REPLACE/**/INTO 必须归一化成 REPLACE INTO 才能命中规则。
+        //    MySQL 的 # 行注释也在此处理；SQL Server 的 #temp 临时表同样被折叠成空白，
+        //    危险关键字仍会保留下来，属于保守方向，不会因此放行写操作。
+        code = Regex.Replace(code, @"--[^\n]*|#[^\n]*|/\*[\s\S]*?\*/", " ", RegexOptions.Singleline);
         return code;
     }
 
@@ -190,7 +200,10 @@ public class SqlFilterConfig
 
     public static string GetFirstKeyword(string sql)
     {
-        var match = Regex.Match(SanitizeForPatterns(sql), @"^[A-Za-z]+");
+        // 注释/字面量被折叠成空白后可能留下前导空格（如 "/*!80000 SELECT 1*/"），
+        // 必须先 TrimStart，否则首关键字变成空串，合法语句会被误判为 Blocked。
+        var code = SanitizeForPatterns(sql).TrimStart();
+        var match = Regex.Match(code, @"^[A-Za-z]+");
         return match.Success ? match.Value.ToLowerInvariant() : string.Empty;
     }
 }

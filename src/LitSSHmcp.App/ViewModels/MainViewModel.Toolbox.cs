@@ -145,7 +145,7 @@ public partial class MainViewModel
             return;
         }
 
-        var viewModel = new ToolboxQuickLaunchViewModel(Toolbox.Service, _dialogs);
+        var viewModel = new ToolboxQuickLaunchViewModel(Toolbox.Service, _dialogs, Toolbox.BuiltinWindows);
         _toolboxQuickWindow = _windows.CreateToolboxQuickLaunchWindow(viewModel);
         _toolboxQuickWindow.Closed += (_, _) => _toolboxQuickWindow = null;
         _toolboxQuickWindow.Show();

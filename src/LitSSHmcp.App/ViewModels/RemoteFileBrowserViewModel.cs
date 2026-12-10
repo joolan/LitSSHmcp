@@ -119,19 +119,17 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
 
     private async Task<string> ResolveHomeAsync()
     {
+        // 优先用纯 SFTP 解析：无 shell 权限账号执行 printf 会挂起到超时，
+        // 占住连接池后连锁导致后续列目录全部失败。SFTP 解析失败回退 "."。
         try
         {
-            var result = await _ssh.ExecuteCommandAsync(_server, "printf %s \"$HOME\"");
-            if (result.Success)
-            {
-                var home = result.Output.Trim();
-                if (!string.IsNullOrEmpty(home) && home.StartsWith('/'))
-                    return home;
-            }
+            var home = await _ssh.ResolveHomeViaSftpAsync(_server);
+            if (!string.IsNullOrWhiteSpace(home) && home!.StartsWith('/'))
+                return home!;
         }
         catch
         {
-            // 忽略，回退默认
+            // 忽略，回退 "."
         }
         return ".";
     }
@@ -145,7 +143,9 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
         StatusMessage = "读取中…";
         try
         {
-            var result = await _ssh.ListRemoteFilesAsync(_server, CurrentPath);
+            // 文件管理全程走纯 SFTP：不执行 ls 补属主、失败不回退 shell exec，
+            // 避免无 shell 权限账号的挂起命令占满连接池。
+            var result = await _ssh.ListRemoteFilesSftpOnlyAsync(_server, CurrentPath);
             Items.Clear();
             if (!result.Success)
             {

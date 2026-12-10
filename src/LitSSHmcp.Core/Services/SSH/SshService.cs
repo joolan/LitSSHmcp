@@ -1172,6 +1172,110 @@ public class SshService : ISshService
         }, ct);
     }
 
+    /// <summary>
+    /// 纯 SFTP 列目录：整个流程只有 SFTP 协议调用，绝不执行 shell 命令。
+    /// 无 shell 权限账号的 exec 请求可能挂起到超时，一旦占用连接池（默认每服务器 1 条）
+    /// 就会连锁堵死后续 SFTP 调用；这里主动避开 exec 路径。
+    /// 属主改由 SFTP attributes 的 UserId/GroupId 显示为 uid:gid（不调用 ls -la）。
+    /// </summary>
+    public async Task<RemoteFileListResult> ListRemoteFilesSftpOnlyAsync(SshServerConfig server, string remotePath, CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            try
+            {
+                Log($"Listing files via SFTP-only in {server.Host}:{remotePath}");
+                using var conn = OpenSftpConnection(server, ct);
+                var files = conn.Client.ListDirectory(remotePath);
+                var mapped = files
+                    .Where(f => f.Name != "." && f.Name != "..")
+                    .Select(f => new RemoteFileInfo
+                    {
+                        Name = f.Name,
+                        FullName = f.FullName,
+                        Size = (long)f.Length,
+                        LastModified = f.LastWriteTimeUtc,
+                        IsDirectory = f.IsDirectory,
+                        IsSymbolicLink = f.IsSymbolicLink,
+                        Permissions = FormatPermissions(f),
+                        Owner = FormatSftpOwner(f)
+                    })
+                    .ToArray();
+
+                Log($"Listed {mapped.Length} files via SFTP-only");
+                return new RemoteFileListResult
+                {
+                    Success = true,
+                    Files = mapped.Take(MaxListEntries).ToArray(),
+                    Truncated = mapped.Length > MaxListEntries
+                };
+            }
+            catch (Exception ex)
+            {
+                Log($"SFTP-only list failed: {ex.Message}", "ERROR");
+                // 不回退 shell：明确告知失败原因，并提示账号无 shell 权限时的处置方向。
+                return new RemoteFileListResult
+                {
+                    Success = false,
+                    ErrorKind = ClassifySshException(ex),
+                    Error = $"{ex.Message}（纯 SFTP 模式，未执行 shell 命令；若账号无 shell 权限请确认 SFTP 子系统已启用）"
+                };
+            }
+        }, ct);
+    }
+
+    /// <summary>
+    /// 通过 SFTP 解析 home：ListDirectory(".") 会返回服务端解析后的绝对路径条目，
+    /// 取其中 name=="." / ".." 项的 FullName 推导 home，全程不执行 shell 命令。
+    /// </summary>
+    public async Task<string?> ResolveHomeViaSftpAsync(SshServerConfig server, CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            try
+            {
+                using var conn = OpenSftpConnection(server, ct);
+                // SSH.NET 的 ListDirectory 是惰性枚举，每次枚举都会重发请求；一次性物化。
+                var entries = conn.Client.ListDirectory(".").ToArray();
+                var current = entries.FirstOrDefault(f => f.Name == ".");
+                if (current is not null && !string.IsNullOrWhiteSpace(current.FullName))
+                {
+                    var full = current.FullName.TrimEnd('/');
+                    if (full.StartsWith('/'))
+                        return full;
+                }
+                // 退一步：用任一普通文件的绝对路径取父目录（home 下确有文件时）。
+                var sample = entries.FirstOrDefault(f => f.Name != "." && f.Name != "..");
+                if (sample is not null && sample.FullName.StartsWith('/'))
+                {
+                    var idx = sample.FullName.LastIndexOf('/');
+                    if (idx > 0)
+                        return sample.FullName[..idx];
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Log($"Resolve home via SFTP failed: {ex.Message}", "WARN");
+                return null;
+            }
+        }, ct);
+    }
+
+    /// <summary>SFTP 属性里的 uid/gid 转成可读标记；无用户名解析时保留数字形式。</summary>
+    private static string FormatSftpOwner(Renci.SshNet.Sftp.ISftpFile file)
+    {
+        try
+        {
+            var a = file.Attributes;
+            return $"{a.UserId}:{a.GroupId}";
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
     /// <summary>远程路径是否存在。</summary>
     public async Task<bool> RemoteFileExistsAsync(SshServerConfig server, string remotePath, CancellationToken ct = default)
     {

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using LitSSHmcp.App.Views;
@@ -351,6 +352,23 @@ public class MainWindowXamlTests
     }
 
     [Fact]
+    public void About_view_uses_assembly_version_and_current_highlights()
+    {
+        var root = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(root,
+            "src", "LitSSHmcp.App", "Views", "AboutView.xaml"));
+        var code = File.ReadAllText(Path.Combine(root,
+            "src", "LitSSHmcp.App", "Views", "AboutView.xaml.cs"));
+
+        Assert.DoesNotContain("1.8.", xaml);
+        Assert.Contains("AssemblyInformationalVersionAttribute", code);
+        Assert.Contains("明文导出闸门", xaml);
+        Assert.Contains("复制全部", xaml);
+        Assert.Contains("纯 SFTP", xaml);
+        Assert.Contains("运行态徽章", xaml);
+    }
+
+    [Fact]
     public void Help_window_parses_xaml()
     {
         var ex = RunSta(() => _ = new HelpWindow("QuickStart"));
@@ -404,5 +422,17 @@ public class MainWindowXamlTests
         Assert.Equal(string.Empty, conv.Convert("", typeof(string), null, System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(string.Empty, conv.Convert("   ", typeof(string), null, System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(string.Empty, conv.Convert(null, typeof(string), null, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "src", "LitSSHmcp.App")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("找不到仓库根目录");
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
@@ -7,6 +8,23 @@ using LitSSHmcp.Core.Services.Resource;
 using LitSSHmcp.Core.Services.SSH;
 
 namespace LitSSHmcp.App.ViewModels;
+
+/// <summary>单个挂载点的磁盘使用情况（df -P 的一行）。</summary>
+public sealed class DiskUsageItem
+{
+    public string Filesystem { get; init; } = string.Empty;
+    public string Mount { get; init; } = string.Empty;
+    public long TotalKb { get; init; }
+    public long UsedKb { get; init; }
+    public long AvailableKb { get; init; }
+    public int UsedPercent { get; init; }
+
+    public string DisplayText => $"{FormatKb(UsedKb)} / {FormatKb(TotalKb)}";
+    public string TooltipText => $"{Filesystem} · 可用 {FormatKb(AvailableKb)} · 使用率 {UsedPercent}%";
+
+    private static string FormatKb(long kb) =>
+        kb >= 1024 * 1024 ? $"{kb / 1024.0 / 1024:0.#} GB" : $"{kb / 1024:0} MB";
+}
 
 /// <summary>服务器资源监控小面板：定时采集 CPU/内存/磁盘/负载。</summary>
 public sealed class ServerMonitorViewModel : INotifyPropertyChanged
@@ -66,6 +84,9 @@ public sealed class ServerMonitorViewModel : INotifyPropertyChanged
     private string _diskText = string.Empty;
     public string DiskText { get => _diskText; private set { _diskText = value; OnPropertyChanged(); } }
 
+    /// <summary>全部分区（根分区优先，其余按挂载点排序）；df 的伪文件系统已过滤。</summary>
+    public ObservableCollection<DiskUsageItem> Disks { get; } = new();
+
     private string _loadText = string.Empty;
     public string LoadText { get => _loadText; private set { _loadText = value; OnPropertyChanged(); } }
 
@@ -82,7 +103,7 @@ public sealed class ServerMonitorViewModel : INotifyPropertyChanged
         "echo ==OS==; (cat /etc/os-release 2>/dev/null | grep '^PRETTY_NAME=' | head -1 | cut -d= -f2-); " +
         "[ -s /etc/redhat-release ] && head -1 /etc/redhat-release; [ -s /etc/issue ] && head -1 /etc/issue; " +
         "echo ==KERNEL==; uname -r; echo ==LOAD==; cat /proc/loadavg; echo ==STAT==; head -1 /proc/stat; " +
-        "echo ==MEM==; free -m; echo ==DISK==; df -P / | tail -1; echo ==UP==; cat /proc/uptime; echo ==CPU==; nproc";
+        "echo ==MEM==; free -m; echo ==DISK==; df -P; echo ==UP==; cat /proc/uptime; echo ==CPU==; nproc";
 
     private async Task AnalyzeAsync(object? parameter)
     {
@@ -131,7 +152,7 @@ public sealed class ServerMonitorViewModel : INotifyPropertyChanged
             UpdateCpu(GetLine(sections, "STAT", 0));
             UpdateLoad(GetLine(sections, "LOAD", 0));
             UpdateMem(sections.TryGetValue("MEM", out var mem) ? mem : new List<string>());
-            UpdateDisk(GetLine(sections, "DISK", 0));
+            UpdateDisks(sections.TryGetValue("DISK", out var disks) ? disks : new List<string>());
             UpdateUptime(GetLine(sections, "UP", 0));
             StatusMessage = $"更新于 {DateTime.Now:HH:mm:ss}";
         }
@@ -237,18 +258,69 @@ public sealed class ServerMonitorViewModel : INotifyPropertyChanged
         MemText = $"{used} / {total} MB";
     }
 
-    private void UpdateDisk(string? diskLine)
+    // df 会列出 tmpfs / cgroup / overlay 等内存或虚拟文件系统，不是真实磁盘分区，不展示。
+    private static readonly HashSet<string> PseudoFileSystems = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (string.IsNullOrWhiteSpace(diskLine))
+        "tmpfs", "devtmpfs", "squashfs", "overlay", "aufs", "none", "proc", "sysfs", "devpts",
+        "cgroup", "cgroup2", "securityfs", "debugfs", "ramfs", "fusectl", "mqueue", "hugetlbfs",
+        "binfmt_misc", "nsfs", "pstore", "autofs", "nfsd", "rpc_pipefs"
+    };
+
+    private void UpdateDisks(List<string> lines)
+    {
+        var parsed = new List<DiskUsageItem>();
+        var mounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            // df -P 固定 6 列：Filesystem 1024-blocks Used Available Capacity Mounted on
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 6 || parts[0].Equals("Filesystem", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (PseudoFileSystems.Contains(parts[0]))
+                continue;
+            var mount = parts[5];
+            if (mount.StartsWith("/proc", StringComparison.Ordinal) ||
+                mount.StartsWith("/sys", StringComparison.Ordinal) ||
+                mount.StartsWith("/dev", StringComparison.Ordinal))
+                continue;
+            if (!mounts.Add(mount) ||
+                !long.TryParse(parts[1], out var total) ||
+                !long.TryParse(parts[2], out var used))
+                continue;
+            long.TryParse(parts[3], out var available);
+            parsed.Add(new DiskUsageItem
+            {
+                Filesystem = parts[0],
+                Mount = mount,
+                TotalKb = total,
+                UsedKb = used,
+                AvailableKb = available,
+                UsedPercent = total > 0 ? (int)Math.Clamp(100.0 * used / total, 0, 100) : 0
+            });
+        }
+
+        if (parsed.Count == 0)
             return;
-        var parts = diskLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 5)
-            return;
-        // Filesystem 1024-blocks Used Available Capacity Mounted
-        if (!long.TryParse(parts[1], out var total) || !long.TryParse(parts[2], out var used))
-            return;
-        DiskPercent = total > 0 ? (int)(100.0 * used / total) : 0;
-        DiskText = $"{used / 1024} / {total / 1024} MB (/)";
+
+        var root = parsed.FirstOrDefault(d => d.Mount == "/");
+        var ordered = new List<DiskUsageItem>();
+        if (root is not null)
+        {
+            ordered.Add(root);
+            parsed.Remove(root);
+        }
+        ordered.AddRange(parsed.OrderBy(d => d.Mount, StringComparer.OrdinalIgnoreCase));
+
+        Disks.Clear();
+        foreach (var item in ordered)
+            Disks.Add(item);
+
+        // 兼容原有单一磁盘属性：取根分区（没有则取第一个）。
+        var primary = root ?? ordered[0];
+        DiskPercent = primary.UsedPercent;
+        DiskText = primary.DisplayText;
     }
 
     private void UpdateUptime(string? upLine)

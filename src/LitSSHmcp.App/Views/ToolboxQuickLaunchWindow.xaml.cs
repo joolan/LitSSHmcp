@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Input;
 using LitSSHmcp.App.Services;
 using LitSSHmcp.App.ViewModels;
-using LitSSHmcp.App.Views.Tools;
 using Wpf.Ui.Controls;
 
 namespace LitSSHmcp.App.Views;
@@ -85,40 +84,12 @@ public partial class ToolboxQuickLaunchWindow : FluentWindow
 
     private void OnBuiltinRequested(string id)
     {
-        if (string.Equals(id, "hosts", StringComparison.OrdinalIgnoreCase))
+        // 本窗口随后会 Close；owner 传 null，否则新开的窗口会作为子窗口一起被关闭。
+        if (!_viewModel.BuiltinWindows.Open(id, null))
         {
-            new HostsEditorWindow().Show();
-            Close();
+            new UserDialogService().Warn($"未识别的内置工具：{id}", "工具箱");
             return;
         }
-
-        if (string.Equals(id, "password", StringComparison.OrdinalIgnoreCase))
-        {
-            new PasswordGeneratorWindow().Show();
-            Close();
-            return;
-        }
-
-        if (string.Equals(id, "wake-on-lan", StringComparison.OrdinalIgnoreCase))
-        {
-            new WakeOnLanToolWindow().Show();
-            Close();
-            return;
-        }
-
-        if (string.Equals(id, "vault", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var window = new EncryptedVaultWindow();
-                window.Show();
-                window.Activate();
-            }
-            catch (Exception ex)
-            {
-                new UserDialogService().Error("打开加密文件柜失败：" + ex.Message, "工具箱");
-            }
-            Close();
-        }
+        Close();
     }
 }

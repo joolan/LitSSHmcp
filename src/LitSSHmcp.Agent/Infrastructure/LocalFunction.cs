@@ -67,4 +67,18 @@ internal static class ArgumentReader
             _ => null
         };
     }
+
+    public static bool ReadBool(IDictionary<string, object?> args, string key, bool fallback = false)
+    {
+        if (!args.TryGetValue(key, out var value) || value is null)
+            return fallback;
+        return value switch
+        {
+            bool b => b,
+            JsonElement { ValueKind: JsonValueKind.True } => true,
+            JsonElement { ValueKind: JsonValueKind.False } => false,
+            string s when bool.TryParse(s, out var parsed) => parsed,
+            _ => fallback
+        };
+    }
 }

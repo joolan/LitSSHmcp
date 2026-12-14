@@ -126,7 +126,9 @@ public sealed class MarkdownBox : FlowDocumentScrollViewer
                 _streamDocument.Blocks.Add(new Paragraph(_streamRun) { Margin = new Thickness(0, 2, 0, 2) });
             }
 
-            _streamRun!.Text = text;
+            // 流式预览与最终渲染必须同断行语义：单换行是软换行（空格连写），
+            // 否则长回答在流式阶段先碎成几十行，结束后才合拢。
+            _streamRun!.Text = MarkdownRenderer.NormalizeSoftBreaks(text);
             if (!ReferenceEquals(Document, _streamDocument))
                 Document = _streamDocument;
             return;

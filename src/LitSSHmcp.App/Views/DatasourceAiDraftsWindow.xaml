@@ -1,0 +1,158 @@
+<ui:FluentWindow x:Class="LitSSHmcp.App.Views.DatasourceAiDraftsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="数据源 AI 经验草稿" Height="560" Width="900" MinHeight="420" MinWidth="700"
+        WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
+        ShowInTaskbar="False" ResizeMode="CanResize">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="数据源 AI 经验草稿"/>
+
+        <!-- 作用域条：一行说清「是谁的草稿 + 生效规则」，完整说明放 ToolTip 避免占据视觉 -->
+        <Border Grid.Row="1" Style="{DynamicResource CardBorderStyle}" Margin="16,4,16,10" Padding="12,8"
+                ToolTip="草稿由用户确认执行成功的查询自动提炼，仅保留脱敏后的 SQL 骨架与结论要点，不含结果行或字面量；确认后才会进入后续对话的召回，丢弃后不再出现。">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Text="当前数据源" Margin="0,0,8,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource AppTextTertiaryBrush}"
+                                   FontSize="{DynamicResource AppFontSizeMicro}"/>
+                        <TextBlock x:Name="ScopeText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   FontWeight="SemiBold" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </DockPanel>
+                    <TextBlock Margin="0,3,0,0" Text="确认后才进入 AI 召回 · 仅含脱敏 SQL 骨架，不含结果行；丢弃后不再出现"
+                               FontSize="{DynamicResource AppFontSizeMicro}" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="CountText" Text="待确认 0 条" VerticalAlignment="Center" Margin="0,0,10,0"
+                               Foreground="{DynamicResource AppTextSecondaryBrush}"
+                               FontSize="{DynamicResource AppFontSizeMicro}"/>
+                    <ui:Button Content="刷新" Click="OnRefresh" Padding="10,4"
+                               ToolTip="重新读取本数据源的待确认草稿"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 草稿卡片列表：禁用横向滚动条，长 SQL 由卡片内换行承载 -->
+        <Grid Grid.Row="2" Margin="16,0,16,8">
+            <ListBox x:Name="DraftList" ItemsSource="{Binding Drafts}" Background="Transparent" BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     SelectionChanged="OnSelectionChanged">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="Margin" Value="0,0,0,8"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Card" Background="Transparent"
+                                            BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="6">
+                                        <Grid>
+                                            <Border x:Name="Accent" Width="3" HorizontalAlignment="Left" Background="Transparent"/>
+                                            <ContentPresenter Margin="14,10"/>
+                                        </Grid>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush"
+                                                    Value="{DynamicResource AppBorderHoverBrush}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Card" Property="BorderBrush"
+                                                    Value="{DynamicResource AppAccentBrush}"/>
+                                            <Setter TargetName="Accent" Property="Background"
+                                                    Value="{DynamicResource AppAccentBrush}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <!-- 标题：问题优先，技术 key 弱化到右下的灰色小字 -->
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Margin="10,2,0,0" VerticalAlignment="Top"
+                                           Text="{Binding Id, StringFormat=#{0}}"
+                                           Foreground="{DynamicResource AppTextTertiaryBrush}"
+                                           FontSize="{DynamicResource AppFontSizeMicro}"/>
+                                <TextBlock Text="{Binding Question}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                            </DockPanel>
+
+                            <!-- SQL 骨架：等宽字体独立成块，完整换行展示 -->
+                            <Border Margin="0,8,0,0" Padding="8,6" CornerRadius="4"
+                                    Background="{DynamicResource AppCodeBgBrush}">
+                                <TextBlock Text="{Binding Sql}" TextWrapping="Wrap"
+                                           FontFamily="{DynamicResource AppFontMonoFamily}"
+                                           FontSize="{DynamicResource AppFontSizeMicro}"
+                                           Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                            </Border>
+
+                            <!-- 结论要点：与主文本区分，避免和信息说明混成一坨 -->
+                            <TextBlock Margin="0,7,0,0" TextWrapping="Wrap">
+                                <Run Text="结论  " FontWeight="SemiBold"
+                                     Foreground="{DynamicResource AppAccentBrush}"/>
+                                <Run Text="{Binding Conclusion}" Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                            </TextBlock>
+
+                            <!-- 元信息：库 + 骨架指纹；完整 key / 来源放 ToolTip -->
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock DockPanel.Dock="Right" Margin="8,0,0,0"
+                                           Text="{Binding Database, StringFormat=库 {0}}"
+                                           Foreground="{DynamicResource AppTextTertiaryBrush}"
+                                           FontSize="{DynamicResource AppFontSizeMicro}"/>
+                                <TextBlock Text="{Binding KeyShort, StringFormat=骨架 {0}}"
+                                           Foreground="{DynamicResource AppTextTertiaryBrush}"
+                                           FontSize="{DynamicResource AppFontSizeMicro}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <TextBlock x:Name="EmptyHint" Text="暂无待确认草稿。在数据源 AI 中执行查询并确认后，会自动提炼候选经验。"
+                       Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" Foreground="{DynamicResource AppTextTertiaryBrush}"
+                       FontSize="{DynamicResource AppFontSizeMicro}"/>
+        </Grid>
+
+        <!-- 底部操作条：按钮横排常驻，焦点始终在内容上 -->
+        <Border Grid.Row="3" Margin="16,0,16,12" Padding="0,8,0,0"
+                BorderBrush="{DynamicResource AppBorderSubtleBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="0,0,14,0"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                           Foreground="{DynamicResource AppTextSecondaryBrush}"
+                           FontSize="{DynamicResource AppFontSizeMicro}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ui:Button x:Name="ConfirmButton" Content="确认生效" Appearance="Primary" Padding="14,6" Margin="0,0,8,0"
+                               Click="OnConfirm" ToolTip="写入结构化经验，后续本数据源对话可召回"/>
+                    <ui:Button x:Name="RejectButton" Content="丢弃" Padding="14,6" Margin="0,0,8,0"
+                               Click="OnReject" ToolTip="丢弃该候选经验，不写入记忆"/>
+                    <ui:Button Content="关闭" Padding="14,6" Click="OnClose"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

@@ -68,3 +68,5 @@
 - `sudo command` 需要输入**当前 SSH 用户**的密码
 - 如果 sudoers 配置了 `NOPASSWD`，则不需要密码
 - root 用户执行 sudo 不需要密码
+- **命令白名单授权**：sudoers 可以只放行若干固定命令（如 `mydebian ALL=(root) NOPASSWD: /usr/bin/systemctl start wg-quick@wg0`），这类授权不构成通用 root，但仍是明确的权限面。服务器快照的 `security` 维度会通过 `sudo -n -l`（非交互、以当前登录用户执行）枚举免密授权并结构化展示类别 / 风险 / 是否限定实例；`sudo -l` 需密码或当前账号无列举权限时该段为空、不报错，属正常降级。
+- **快照采集与提权**：快照的多数只读命令在普通账号下即可执行；提权失败（未授权 / 密码错误）会自动回退普通账号，快照标记 degraded 而非失败。`systemd --user` 与 `sudo -n -l` 两类探测**固定以登录用户执行、不提权**——一旦经 sudo 执行，前者会查到 root 的 user manager、后者会列出 root 的权限，结果失真。

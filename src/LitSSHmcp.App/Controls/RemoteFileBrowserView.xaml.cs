@@ -14,8 +14,6 @@ namespace LitSSHmcp.App.Controls;
 /// <summary>远程文件浏览器视图（左侧文件面板）：目录导航、上传/下载（含文件夹）、新建/重命名/删除、编辑回传。</summary>
 public partial class RemoteFileBrowserView : UserControl
 {
-    private bool _loadedOnce;
-
     public RemoteFileBrowserView()
     {
         InitializeComponent();
@@ -26,9 +24,10 @@ public partial class RemoteFileBrowserView : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_loadedOnce || ViewModel is null)
+        // 每次 Loaded 都尝试初始化：InitializeAsync 内部以 _initialized 幂等，
+        // 成功即跳过；首次列目录失败时保留重试机会，切换标签 / 面板重新显示可自愈。
+        if (ViewModel is null)
             return;
-        _loadedOnce = true;
         _ = ViewModel.InitializeAsync();
     }
 

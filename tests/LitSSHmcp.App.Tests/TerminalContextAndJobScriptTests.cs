@@ -43,6 +43,41 @@ public class TerminalContextAndJobScriptTests
     }
 
     [Fact]
+    public void Context_delta_sends_only_new_lines_since_last_injection()
+    {
+        const string first = "[AI] $ df -h\nFilesystem  Size  Used\n/dev/sda1   50G   20G";
+        // 首轮（无上次注入）全量注入
+        Assert.Equal(first, TerminalAiViewModel.ComputeContextDelta(first, null));
+
+        // 追加新行：只送新增部分，历史消息/工具结果里已有的不再重复
+        var appended = first + "\n/dev/sda2  100G  30G\n[AI] $ uptime";
+        Assert.Equal("/dev/sda2  100G  30G\n[AI] $ uptime",
+            TerminalAiViewModel.ComputeContextDelta(appended, first));
+
+        // 完全相同 → 不注入（ShouldInjectContext 也会跳过）
+        Assert.Equal(string.Empty, TerminalAiViewModel.ComputeContextDelta(first, first));
+
+        // 滚动窗口头部被截掉（尾部 12000 字符截断 / 40 行窗口滑动）
+        Assert.Equal("/dev/sda2  100G  30G\n[AI] $ uptime",
+            TerminalAiViewModel.ComputeContextDelta(
+                "Filesystem  Size  Used\n/dev/sda1   50G   20G\n/dev/sda2  100G  30G\n[AI] $ uptime", first));
+    }
+
+    [Fact]
+    public void Context_delta_falls_back_to_full_context_without_reliable_overlap()
+    {
+        // 新对话 / 用户手工编辑上下文 / [AI] 标记跳变：宁可多送也不丢终端状态
+        Assert.Equal("x\ny", TerminalAiViewModel.ComputeContextDelta("x\ny", "a\nb"));
+        // 只有 1 行重合不认定为同一窗口，避免巧合导致漏注入
+        Assert.Equal("a\nnew", TerminalAiViewModel.ComputeContextDelta("a\nnew", "z\na"));
+        Assert.Equal(string.Empty, TerminalAiViewModel.ComputeContextDelta(string.Empty, "a\nb"));
+        // 当前窗口完全被历史覆盖
+        Assert.Equal(string.Empty, TerminalAiViewModel.ComputeContextDelta("b\nc", "a\nb\nc"));
+        // CRLF 归一化后仍能识别重叠（换行统一为 \n）
+        Assert.Equal("c\nd", TerminalAiViewModel.ComputeContextDelta("a\r\nb\r\nc\r\nd", "a\nb"));
+    }
+
+    [Fact]
     public void Start_script_redacts_cmd_metadata_and_tightens_permissions()
     {
         var server = new SshServerConfig

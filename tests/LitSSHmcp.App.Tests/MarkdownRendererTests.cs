@@ -1,3 +1,4 @@
+using System.IO;
 using System.Threading;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -146,4 +147,28 @@ public class MarkdownRendererTests
         Assert.Empty(inlines.OfType<Hyperlink>());
         Assert.Contains(inlines.OfType<Run>(), r => r.Text == "链接");
     });
+
+    // ---------- 流式长文本预览的软换行一致性 ----------
+
+    [Theory]
+    [InlineData("**13\n%**（99\nG 已用", "**13 %**（99 G 已用")]
+    [InlineData("第一行\r\n第二行\r第三行", "第一行 第二行 第三行")]
+    [InlineData("上段\n上段续\n\n下段", "上段 上段续\n\n下段")]
+    [InlineData("", "")]
+    public void Soft_break_normalization_matches_final_render(string input, string expected)
+    {
+        Assert.Equal(expected, MarkdownRenderer.NormalizeSoftBreaks(input));
+    }
+
+    [Fact]
+    public void Streaming_preview_uses_soft_break_normalization()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, ".git", "HEAD")))
+            root = root.Parent;
+        Assert.NotNull(root);
+
+        var markdownBox = File.ReadAllText(Path.Combine(root.FullName, "src", "LitSSHmcp.App", "Controls", "MarkdownBox.cs"));
+        Assert.Contains("MarkdownRenderer.NormalizeSoftBreaks(text)", markdownBox, StringComparison.Ordinal);
+    }
 }

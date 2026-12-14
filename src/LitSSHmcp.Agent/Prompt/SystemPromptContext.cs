@@ -35,4 +35,7 @@ public sealed class SystemPromptContext
     public string? ProfileName { get; init; }
     public bool DiagnosisTools { get; init; }
     public bool InsightTools { get; init; }
+
+    /// <summary>本次会话是否注入会话级 tool_catalog（主助手=true；临时聊天/子代理=false）。</summary>
+    public bool ToolCatalogTools { get; init; }
 }

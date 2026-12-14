@@ -29,14 +29,19 @@ public sealed class DatasourceAiSchemaTool : IAgentTool
     private readonly DatasourceAiScope _scope;
     private readonly IDatasourceDriverRegistry _registry;
     private readonly Func<DbTableInfo?> _selectedTable;
+    private readonly DatasourceAiContextBuilder _contextBuilder;
     private readonly AITool _schema;
 
     public DatasourceAiSchemaTool(
-        DatasourceAiScope scope, IDatasourceDriverRegistry registry, Func<DbTableInfo?> selectedTable)
+        DatasourceAiScope scope, IDatasourceDriverRegistry registry, Func<DbTableInfo?> selectedTable,
+        DatasourceAiContextBuilder? contextBuilder = null)
     {
         _scope = scope;
         _registry = registry;
         _selectedTable = selectedTable;
+        // 复用调用方的实例：TtlCache 是实例字段，每次 new 会让表清单/列缓存恒失效，
+        // 且用户点「刷新」时的 Clear() 也无法作用于工具内的缓存。
+        _contextBuilder = contextBuilder ?? new DatasourceAiContextBuilder(registry);
         _schema = AIFunctionFactory.Create(
             (string? table = null) => (table),
             Name,
@@ -68,8 +73,7 @@ public sealed class DatasourceAiSchemaTool : IAgentTool
                 : null;
 
             if (string.IsNullOrWhiteSpace(requested))
-                return await new DatasourceAiContextBuilder(_registry)
-                    .BuildSchemaDigestAsync(_scope, _selectedTable(), ct);
+                return await _contextBuilder.BuildSchemaDigestAsync(_scope, _selectedTable(), ct);
 
             var tables = await explorer.ListTablesAsync(_scope.Effective, _scope.Database, ct);
             var table = tables.FirstOrDefault(x =>

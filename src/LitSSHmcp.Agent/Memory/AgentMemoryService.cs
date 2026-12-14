@@ -536,7 +536,7 @@ public sealed class AgentMemoryService
     /// </summary>
     public async Task<string?> RecallAsync(string query, string? kind = null,
         IReadOnlyCollection<string>? assetIds = null, CancellationToken ct = default,
-        string? sessionId = null)
+        string? sessionId = null, bool strictAssetOwnership = false)
     {
         if (string.IsNullOrWhiteSpace(query))
             return null;
@@ -575,6 +575,16 @@ public sealed class AgentMemoryService
         var now = DateTimeOffset.UtcNow;
         var structuredCandidates = structuredTask.Result;
         var rawCandidates = rawTask.Result;
+        // 严格资产归属：SearchAsync 只要求资产有交集，混合资产（ssh:…,ds:…）的服务器
+        // 事件经验仍会被数据源 AI 召回。这里在打分/阈值之前剔除「还带其它资产」的候选，
+        // 仅由数据源 AI 等按资产硬隔离的调用方开启，通用助手行为不变。
+        if (strictAssetOwnership && assetIds is { Count: > 0 })
+        {
+            structuredCandidates = structuredCandidates
+                .Where(h => AssetOwnership.IsStrictlyOwnedBy(h.AssetIds, assetIds)).ToList();
+            rawCandidates = rawCandidates
+                .Where(h => AssetOwnership.IsStrictlyOwnedBy(h.AssetIds, assetIds)).ToList();
+        }
         // 两类都按本类 top1 计算有效下限，但结构化用更宽松的 margin，
         // 避免把"同主题、措辞不同"的可复用经验误杀。
         var structuredFloor = EffectiveThreshold(structuredCandidates, _structuredRelativeMargin);

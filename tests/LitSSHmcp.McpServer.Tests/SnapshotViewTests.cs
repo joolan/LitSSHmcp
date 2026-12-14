@@ -250,6 +250,84 @@ public class SnapshotViewTests
         Assert.NotNull(root["sections"]!["portmap"]!["data"]);
     }
 
+    // —— key 指标下钻：在 section 内按点路径取单个子树 ——
+
+    private static JsonNode KeyView(string section, string? key) =>
+        JsonNode.Parse(JsonSerializer.Serialize(
+            SnapshotTools.BuildDataView(SampleJson(), section, false, key: key)))!;
+
+    [Fact]
+    public void Key_drills_into_section_data()
+    {
+        var root = KeyView("resource", "memory");
+        Assert.Equal("key", (string?)root["view"]);
+        Assert.Equal("resource", (string?)root["section"]);
+        Assert.Equal("memory", (string?)root["key"]);
+        Assert.Equal(42.5, (double)root["value"]!["usedPercent"]!);
+        Assert.Null(root["sections"]);                       // 不再回传整维度
+    }
+
+    [Fact]
+    public void Key_supports_dot_path_array_index_and_ignore_case()
+    {
+        var root = KeyView("resource", "Disks.0.Mount");     // 大小写不敏感 + 数组下标
+        Assert.Equal("key", (string?)root["view"]);
+        Assert.Equal("/", (string?)root["value"]);
+    }
+
+    [Fact]
+    public void Key_without_section_returns_error_with_available()
+    {
+        var root = JsonNode.Parse(JsonSerializer.Serialize(
+            SnapshotTools.BuildDataView(SampleJson(), null, false, key: "memory")))!;
+        Assert.Equal("key", (string?)root["view"]);
+        Assert.Contains("section", (string?)root["error"]);
+        Assert.Contains((JsonArray)root["available"]!, n => (string?)n == "resource");
+    }
+
+    [Fact]
+    public void Key_unknown_path_reports_available_child_keys()
+    {
+        var root = KeyView("resource", "memory.nope");
+        Assert.Equal("key", (string?)root["view"]);
+        Assert.Contains("nope", (string?)root["error"]);
+        Assert.Contains((JsonArray)root["availableKeys"]!, n => (string?)n == "usedPercent");
+    }
+
+    [Fact]
+    public void Key_array_index_out_of_range_fails_clearly()
+    {
+        var root = KeyView("resource", "disks.99");
+        Assert.Equal("key", (string?)root["view"]);
+        Assert.NotNull(root["error"]);
+        Assert.Null(root["value"]);
+    }
+
+    [Fact]
+    public void Key_null_leaf_counts_as_hit_but_mid_path_null_fails()
+    {
+        var json = new JsonObject
+        {
+            ["sections"] = new JsonObject
+            {
+                ["resource"] = new JsonObject
+                {
+                    ["status"] = "ok",
+                    ["data"] = new JsonObject { ["a"] = new JsonObject { ["b"] = null } }
+                }
+            }
+        }.ToJsonString();
+
+        var leaf = JsonNode.Parse(JsonSerializer.Serialize(
+            SnapshotTools.BuildDataView(json, "resource", false, key: "a.b")))!;
+        Assert.Equal("key", (string?)leaf["view"]);
+        Assert.Null(leaf["error"]);
+
+        var mid = JsonNode.Parse(JsonSerializer.Serialize(
+            SnapshotTools.BuildDataView(json, "resource", false, key: "a.b.c")))!;
+        Assert.NotNull(mid["error"]);
+    }
+
     [Fact]
     public void Summary_build_dto_limits_events_and_recent_history()
     {

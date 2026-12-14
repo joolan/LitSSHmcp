@@ -14,6 +14,16 @@ public static class SpillTools
     private const int MaxLineChars = 2000;
     private const int DefaultMaxResultChars = 4000;
 
+    /// <summary>
+    /// 提示词中 spill 用法的单一来源：通用助手（PromptComposer）与终端 AI（TerminalAiViewModel）复用，
+    /// 避免两端口径漂移。改动 action/分页/预算语义时须同步 Create 的参数说明与返回头。
+    /// </summary>
+    public const string PromptGuidance =
+        "结果提示已落盘为 `spill://…` 时用 `spill(action=\"read\", handle=\"spill://…\", offset, limit)` 分段读取；" +
+        "返回头会给出 `下次 offset=N`，按它翻页、不要猜偏移；单行超长可按 offset 分页或传 `column` 继续读；" +
+        "大 JSON 优先 `spill(action=\"json\", path=...)`（字符串字段会展开换行），定位内容用 `spill(action=\"grep\", ...)`。" +
+        "spill 结果同样受输出预算约束，不要重复读取同一页或重复调用原工具。";
+
     public static IReadOnlyList<IAgentTool> Create(SpillStore store, int maxResultChars = DefaultMaxResultChars)
     {
         // 0 = 不做工具结果截断（沿用全局语义）；此时不主动限制 spill 读取总量。

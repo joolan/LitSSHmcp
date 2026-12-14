@@ -2,6 +2,76 @@
 
 本项目的所有重要变更都记录在此文件。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- **会话级 `tool_catalog`（由 `mcp_usage_guide` 升级的 Agent 侧工具目录）**：主 AI 助手会话不再向模型暴露旧 `mcp_usage_guide`（宿主仍可调用、外部 MCP 客户端不受影响），改为注入 `tool_catalog`。它**只从本次会话真实注册且对模型可见的工具生成**（MCP + 本地），支持 `detail=catalog`（默认：名称/分组/用途/只读或写标记 + 按会话裁剪的意图路由）、`detail=schema`（传 `name` 返回单个工具完整参数 JSON schema）、`detail=full`（限量完整定义）及 `query`/`group` 过滤。关键约束：`local_shell` 等由配置开关控制的工具未启用时根本不在会话工具集中，因此**不会出现在目录或提示词里**，避免向模型暗示不可用能力。系统提示的“工具路由”段同步改为引导模型先查 `tool_catalog`，并把 `mcp_usage_guide` 从路由工具名中排除。当前仍一次性注入全部工具定义（未启用延迟加载），目录先解决“选错工具/查不到参数”的问题。新增 `ToolCatalogToolTests` 5 项（真实注册裁剪、local_shell 开关、schema/query/group、提示词守门、运行时隐藏旧 guide）。
+
+- **AI 运维助手本地 Harness P0 四件套（工作区检索 / 精确编辑 / 确定性 Hooks / 证据与幂等）**：此前本地工具面只有 `ops_doc_read/write` 的整文件读写与 `spill` 的「结果句柄内检索」，缺少优秀本地 Agent Harness 的结构化原语；高危判定主要靠提示词，诊断报告的证据/验证字段也是模型自述。现补齐四项：
+  - **`ops_glob` / `ops_grep`**：工作区**文件树级**检索（此前 `spill.grep` 只能搜已落盘的工具输出）。glob 支持 `**`/`*`/`?` 与 `path=shared/` 双根；grep 支持正则、`glob` 筛选、`context` 上下文行、大小写选项，返回 `path:行号: 内容`。复用 `PathGuard` 双根隔离、200 文件/500 匹配/3000 扫描上限与 `SecretRedactor` 脱敏，不跟随 reparse point，排除 `shared/jobs/` 会话树与 worklogs；纯只读不写审计。
+  - **`ops_edit`**：多处 `find/replace`，每项须声明 `expected` 精确匹配数，可带 `contextBefore/After` 校验；**全部校验通过后才原子写入**（临时文件 + `File.Move`），任一失败文件保持原状；`dryRun=true` 返回行级 diff 预览不落盘；保留工作日志保护、共享区只读与脚本「未审阅」标记。`ops_doc_read` 新增 `offset`/`limit`/`withLineNumbers` 按行分页引用（默认行为不变）。
+  - **外置版本化 Hooks**（工作区根 `agent-hooks.json`）：规则含 `id/tool/event/action/argumentKey/argumentPattern/postTool/message/enabled`，动作支持 `allow` / `deny` / `require_approval` / `require_evidence` / `require_postcheck`（兼容 snake_case）。接入 `InvokeOneAsync`、`InvokeToolAsync`、`InvokeHostToolAsync` 三个执行入口——**授权只看外置规则与参数，不看模型文本**；未知动作、非法正则按拒绝处理（fail-closed）。`require_approval` 对未标注 destructive 的工具一律拦截；`require_postcheck` 登记的后置工具若本轮未调用，轮末发 Warning 并把对应调用标记为未验证。版本不兼容 / JSON 非法时启动告警并**不启用**该策略（不静默放行）。
+  - **证据账本与幂等**：每次工具调用生成 `ev_…` 证据 ID 记入会话级 `EvidenceLedger`（只进账本、不污染喂回模型的工具结果文本）；`ops_diagnosis_write` 新增 `evidenceIds` / `verificationEvidenceIds`，**未填时由 harness 自动绑定本会话真实、成功且已验证的 ID**，模型填了不存在的 ID 则拒绝报告；变更报告缺验证证据时标注「不能视为已验证成功」。写工具支持 `idempotencyKey`，按 `工具名 + 键 + 规范化参数` 指纹去重，重复调用返回 `[幂等命中，未重复执行]` 而不重复产生副作用。
+  - 新工具已登记 `LocalToolCatalog` 各 profile 白名单（Auto/Change/Ops 全部开放，Chat/Diagnose 只读检索，Chat 不含写工具）；新增 `P0HarnessToolsTests` 8 项（glob/grep 路径守卫、行号读取、expected 校验与 dry run、上下文失败不落盘、Hook 拒绝/fail-closed/证据/后置检查/版本守卫、证据绑定与幂等指纹、工具面登记）。
+  - 边界：幂等去重为**会话内存级**（不跨进程重启，持久审计仍走 `LocalAudit` 哈希链）；Hook 策略文件无 UI 编辑器，需手工放置 JSON；本轮不做 git worktree/LSP/完整 `apply_patch`，也不放开 `local_shell` 白名单。
+
+- **MCP 工具结果 JSON 不再转义中文与引号**：此前 `Program.cs` 注册工具时 `WithTools<T>()` 未传序列化选项，SDK 默认使用 HTML 安全编码器，工具结果里的中文会写成 `\u670D\u52A1\u5668`、引号写成 `\u0022`，模型与界面都难读且多耗 token。现新增 `McpJsonOptions.Relaxed`（基于 `McpJsonUtilities.DefaultOptions` 拷贝，仅替换 `JavaScriptEncoder.UnsafeRelaxedJsonEscaping`，保留源生成解析链、`AllowReadingFromString`、`WhenWritingNull` 等默认行为），所有 `WithTools<T>()` 统一传入；仅影响工具入参/出参序列化，不改数据结构与 MCP 协议。新增 `McpJsonOptionsTests` 3 项（中文不转义、字符串数字仍可反序列化、所有注册点都传 Relaxed 的源码守门）。
+
+- **快照工具支持 `key` 指标下钻**：`ssh_snapshot_get` / `ssh_snapshot_refresh`（含 `job_start(operation="ssh_snapshot_refresh")`）新增 `key` 参数——在 `section` 基础上按点路径下钻到单个指标（忽略大小写，数字段作为数组下标），如 `section="systemd", key="userManager.summary"`、`section="security", key="sudoGrants"`、`section="resource", key="disks.0.usedPercent"`，返回 `view=key` 仅含 `{ section, key, value }`，避免为看一个指标拉回整维度数据；`key` 不带 `section` 或路径未命中时返回明确错误与该层可用键列表（`available` / `availableKeys`）。
+
+- **服务器快照覆盖 `systemd --user` 与 sudo 命令白名单**：此前快照的 `systemd` 维度只采集系统级 service 单元，安全维度只把 sudoers 的 `NOPASSWD` 原文作为一条笼统 finding；对"业务服务全部跑在登录用户的 user manager 下、且 sudo 只免密放行若干固定命令"的机器（如 Linger=yes + user@1000 常驻 + `wg-quick@wg0` 白名单）两个关键点都看不到：9 个用户级业务服务与 @reboot 兜底完全不在快照里，限定授权也无法结构化识别。
+  - `systemd` 维度新增 `userManager` 段：以登录用户身份（不提权）执行 `systemctl --user list-units/list-unit-files`，采集用户级 service 的 LOAD/ACTIVE/SUB、enabled/running 清单、user manager 总态、`Linger` 状态（`/var/lib/systemd/linger/<user>`）与 crontab 的 `@reboot` 兜底行；`Available=false` 表示该用户无 user manager（未开 Linger / 无图形会话），不算采集失败。显式设置 `XDG_RUNTIME_DIR=/run/user/<uid>`，适配非交互 SSH exec 会话。
+  - `security` 维度新增 `sudoGrants` / `sudoGrantsSummary`：用 `sudo -n -l`（非交互、不提示密码，普通账号执行）枚举当前用户免密授权，与 sudoers 原文一起经 `SudoGrantParser` 解析成 `{主体, 目标用户, 命令, 是否免密, 类别, 风险, 是否限定实例}`；识别 `service-control` / `service-read` / `network-tool` / `network-read` / `full-root` 等类别，把"限定到 wg-quick@wg0 的 systemctl/wg 授权"与通用 root 区分开，并生成 `SUDO_*` finding。sudo -l 失败（需密码/未授权）为空属正常，能列多少算多少。
+  - 采集器版本升至 4；MCP `ssh_snapshot_get/refresh` 的 `summary` 档 headline 同步纳入上述段。两端（App「采集快照」与 MCP「服务器快照刷新」共用 Core 采集器）同时生效。
+  - 验证：新增 `SnapshotUserSystemdSudoTests` 6 项（9 服务 + Linger + @reboot 解析、不可用降级、wg-quick/ systemctl 授权解析、全权授权、普通账号执行源码守门）；Core 项目 1262 项全过。
+
+- **数据源 AI 接入长期记忆与候选经验草稿（A 层学习闭环）**：此前 `EnsureSessionAsync` 明确写 `recall: null`，会话只有 `datasource_ai_messages` 的流水账，没有任何跨会话复用能力；而项目已有 `AgentMemoryService`（结构化经验 / 版本化 / 回滚 / 草稿确认）、`AssetNode.Ds()`、`SqlAuditLog` 等基础设施。现：
+  - **召回**：全局启用 `agent.memory` 时按配置创建记忆服务，`recall` 委托**硬锁定** `AssetNode.Ds(当前数据源Id)`（不使用 `AgentSession` 传来的 recallAssets，避免图谱没识别出资产时传 null 导致不过滤、跨库串味），并传只含当前数据源的 `assetGraph`；提示词补充「召回经验仅供参考，表/字段/口径必须用 datasource_schema 与查询结果重新核实，不要套用其它数据源或过期结论」。
+  - **学习写入（候选草稿 + 用户确认）**：用户确认执行且成功的 `datasource_query` 轮次，由 `DatasourceAiExperienceDrafts` 提炼为 `agent_consolidation_candidate` 待确认草稿（`kind=asset`、按 `AssetNode.Ds` 归属、`dedupeKey` 按 SQL 骨架哈希幂等，**不进召回**）。内容只保留「问题 → 脱敏 SQL 骨架 → 结论要点」：单引号字面量与数字字面量替换为 `?`、保留双引号/方括号标识符，**不写结果行、字面量或凭据**。`SaveAsync` 的敏感词/过短/近重复/资产冲突质量门仍在确认时兜底。
+  - **UI**：作用域条新增「经验草稿 (N)」入口（全局未启用记忆时隐藏），打开 `DatasourceAiDraftsWindow` 只列出本数据源的待确认草稿，可「确认生效」（走 `SaveAsync` 写入结构化经验）或「丢弃」；关闭后刷新计数。生成/计数失败均不影响对话。
+  - **边界**：本轮不含语义知识层（表/字段业务含义卡片）、反馈自动蒸馏（取消/失败 SQL → 纠错经验）、字段内容画像采样；草稿一律需用户确认才生效，防止错误 SQL 自我强化。
+
+### 修复
+
+- **SSH 会话左侧远程文件面板偶发显示「`.` + 空目录」，需手动刷新才恢复**：点击会话浮动工具条「显示/隐藏远程文件」按钮打开面板时，用户有时看到路径框是 `.`、文件列表为空，点刷新才出现列表。根因有两处叠加：① `RemoteFileBrowserViewModel.InitializeAsync` 在 `await LoadAsync(...)` **之前**就把 `_initialized` 置为 true，首次 SFTP 列目录因连接池竞争 / 无 shell 权限账号 home 解析回退到 `.` 后也列失败时，初始化被永久标记为完成，后续 `OnLoaded` / 面板重新显示都不会重试；② `LoadAsync` **先 `Items.Clear()` 再判断 `result.Success`**，失败后列表被清空、路径停在目标值（尤其回退的 `.`），正好呈现「点号 + 空列表」。现改为：`LoadAsync` 返回 `bool`，**成功才清空并替换列表、写入已保存路径，失败保留旧列表并把 `CurrentPath` 回滚到加载前的值**；`InitializeAsync` 只在加载成功后才置 `_initialized`，失败保留重试机会；`RemoteFileBrowserView.OnLoaded` 去掉一次性 `_loadedOnce` 守卫（内部 `InitializeAsync` 已幂等），并在 `TerminalTabView` 检测到 `ShowFileBrowser` 变为显示时补一次 `InitializeAsync()`，使面板重新显示 / 切换标签即可自愈，无需手动刷新。新增 `RemoteFileBrowserInitRetryTests` 3 项（首次失败后再初始化重试且成功后幂等、失败保留旧列表与路径、成功返回 true）。
+
+- **工作区工具路由提示词补齐新原语**：P0 新增 `ops_glob` / `ops_grep` / `ops_edit` 后，`PromptComposer` 的工作区段仍只写「读写用 `ops_doc_read` / `ops_doc_write`」，且原有「更新优先 append/patch」与新原语冲突，模型容易沿用旧习惯逐层列目录、用只替换第一处的 patch，白白绕过新工具。现补三条路由规则：①列文件/找路径用 `ops_glob`、搜工作区文件内容用 `ops_grep`；②`spill(action=grep)` 只搜已落盘的工具输出句柄，远程日志仍用 `log_find` / `log_grep`；③多处替换、需精确匹配数/上下文校验或需 diff 预览时用 `ops_edit`（可先 `dryRun=true`），单处 patch/追加/整体重写仍用 `ops_doc_write`。同时把「更新优先」改为 `ops_edit` 或 append/patch。只改提示词，不动工具 schema、profile 白名单与运行时逻辑。
+
+- **快照工具描述超出 MCP 描述预算**：为说明 `key` 下钻，`ssh_snapshot_get` / `ssh_snapshot_refresh` 的 `Description` 被拉长到 140 / 127 字符，触发 `Tool_descriptions_stay_within_budget`（单条 ≤120 字符）失败。现精简为 105 / 118 字符，保留 `section` / `key` / `detail`、`job_start` 与同服单飞等关键提示，细节仍以 `docs/TOOLS.md` 为准。
+
+- **AI 助手提示词补上「网络/连通性高危变更」约束**：此前 AI 运维助手只在基础约定第 7 条笼统要求「说明影响与回滚方式」，终端 AI 助手提示词则完全没有变更影响评估与回滚约束；而 `CommandFilterConfig` 默认规则不含 `ip route`、`iptables`、`firewall-cmd`、`nmcli`、`sysctl -w net.*` 等网络变更命令，自动审批模式下这类命令可直接执行。针对「AI 修改服务器路由导致操作者所在网段无法连接、断连后又无法撤销」的反馈，两端系统提示词统一加入专门条款：执行前说明会切断哪些来源与影响面、确认带外恢复通道（控制台/IPMI/其它网段/其它可达主机）并向用户明确确认；无带外通道或影响面不清时**不执行**，只给出命令让用户自行处理；回滚命令必须能独立执行，不得与变更写进同一条命令、也不得依赖当前 SSH 会话存活（明确点出 `sleep ... && 回滚` 这类会随会话一起断掉的写法不算恢复机制）；变更后先验证连通性再给结论，出现失联迹象即停止后续命令、不要反复重试。新增守门测试 2 项（`PromptAndSkillTests` 断连风险段、`TerminalAiSafetyTests` 源码守门）。
+  - **边界说明**：本轮**只改提示词（软约束）**，未改命令过滤/审批闸门，也未实现带内定时自动回滚；后者才是断连后自救的硬保障，留待后续评估。
+
+- **终端 AI 上下文改为增量注入（P0-1）**：`GetTaskRelevantTerminalText(40)` 返回的是「从最后一个 `[AI]` 标记起、尾部 ≤12000 字符」的滚动窗口，`RefreshContext` 每轮刷新后由 `BuildContents` 整段拼进用户消息；而上一轮 `terminal_exec` / `terminal_job` 工具结果已含同一份 `command/exitCode/output` 预览。原 `ShouldInjectContext` 只在「与上次完全相同」时跳过，终端内容几乎每轮都变，于是同一份命令输出被重复送两遍（每轮多 3k~6k token），还挤占 96k token 阈值让历史更早被裁剪、打散前缀缓存。现新增 `ComputeContextDelta`，逐行找「上次注入尾部 == 当前头部」的最长重叠，只注入重叠之后的新增行；至少 2 行重叠才认定为同一滚动窗口，找不到可靠重叠（新对话、用户手工编辑上下文、`[AI]` 标记跳变、单行巧合）时回退全量注入，宁可多送也不丢终端状态。注入文案在增量模式下明确说明「此前的终端输出已在历史消息和工具结果中，不要重复叙述或重复执行命令」；`<untrusted_output>` 不可信标记与闭合标签转义保持不变。新增 `TerminalContextAndJobScriptTests` 2 项（增量/滚动窗口、回退全量与 CRLF 归一化）。
+
+- **终端 AI 的 spill 单页预算与提示词口径统一（P0-2）**：`EnsureSession` 会把本会话 `ToolResultMaxChars` 抬高到 ≥12000（终端诊断预览预算），却又直接把它传给 `SpillTools.Create` 当作 spill 单页读取上限；通用助手用 `ToolResultBudget.Resolve("spill", …)`（默认 4000）。也就是终端 AI 一次 `spill(read)` 能回 12k，配合 24 轮同句柄上限可累积 200k+ 字符。现新增 `ToolResultBudget.SpillReadChars=6000` 与 `ResolveSpillRead`（取 `min(配置值, 6000)`，0 仍表示不截断），`AgentRuntime` 与 `TerminalAiViewModel` 统一使用，默认配置下通用助手行为不变。同时把 spill 用法抽成 `SpillTools.PromptGuidance` 共享常量（`read`/`grep`/`json`、`下次 offset`、`column`、字符分页、受输出预算约束），由 `PromptComposer.AppendDelegation` 与终端 AI `BuildSystemPrompt` 复用，替换终端侧原来只有一句 `spill(action="read"|"grep"|"list")` 的简略指引；终端提示词补上「本地 spill 只读、不占用终端、不算终端轮次」的例外，避免模型因「每轮只发起一个工具调用」不敢连续分页。新增守门测试：`ToolResultBudgetTests` 1 项、`PromptAndSkillTests` 1 项、`TerminalAiSafetyTests` 1 项。
+
+- **数据源 AI 的两处上下文/缓存浪费（顺手修复）**：
+  - `DatasourceAiSchemaTool.InvokeAsync` 每次调用都 `new DatasourceAiContextBuilder(_registry)`，而 `TtlCache`（5 分钟表清单/列缓存）是**实例字段** —— 缓存恒失效，每调一次 `datasource_schema` 都全量查元数据；且用户点「刷新」时 `Clear()` 也作用不到工具内的缓存。现由 `DatasourceAiViewModel` 把同一个 `_contextBuilder` 注入工具（构造参数可选，保持兼容），缓存与强制刷新同时生效。
+  - `BuildContentsAsync` 每轮把整段「作用域 + 编辑器 SQL + schema 摘要」（最多 12k 表清单）拼进用户消息，与上一轮工具结果/历史重复。现抽 `LitSSHmcp.Agent.ContextDelta` 共享实现（终端 AI 的 `ComputeContextDelta` / `ShouldInjectContext` 改为转发，避免两端口径漂移），数据源 AI 只注入上次注入之后的新增行，并在增量文案里说明「此前上下文已在历史消息中，仅供参考」。新增 `ContextDeltaTests` 3 项、`DatasourceAiExperienceDraftTests` 6 项（含脱敏骨架、dedupe 隔离、召回资产硬锁定与缓存复用源码守门）。
+
+- **双击数据源打开工作台时串库（库下拉残留 `mysql`）**：`ConfigService.LoadConfigAsync()` 带内存缓存，`LoadAsync()` 常同步跑完，会先选中列表第一个数据源（如 MySQL）并启动一次 `ListDatabasesAsync`；窗口构造随后 `RequestSelect` 切到双击的数据源又启动一次。两次并发且无取消/世代保护，先启动的 MySQL 加载晚返回时把自己的库名写进 `Databases` / `SelectedDatabase`，于是 `Effective(sqlserver, "mysql")` 生成 `Database=mysql` 的连接串，SQL Server 报「无法打开登录所请求的数据库 mysql」、SQLite 也用错库名；对象树则出现「表已加载但状态栏报另一个库的错」。现：
+  - `DbWorkbenchViewModel` 新增 `_databaseLoadGeneration`，`LoadDatabasesAsync` 用「世代 + 数据源 Id」双校验丢弃过期结果，旧世代不得抢先复位 `Busy` 或覆盖状态栏；`SelectedDatasource` 真正切换时立即作废在途加载并把 `_selectedDatabase` 置空，刷新（同一数据源）仍保留库选择。
+  - `DbWorkbenchWindow` 构造把 `initial?.Id` 经新增的 `initialDatasourceId` 传入 VM，`LoadAsync` 直接定位目标数据源，不再先对列表第一个数据源发起一次多余连接。
+  - `WorkbenchObjectBrowser.LoadSchemaAsync` 同样加 `_schemaGeneration` 世代保护；`EffectiveForSchema(ds, database)` 改为按**本次捕获的库**生成生效配置，消除异步期间库变化导致 eff 与 `database` 错配；`Clear()` 也让在途加载失效，旧结果不写集合、不写状态栏。
+  - 新增 `DbWorkbenchLoadRaceTests` 2 项（旧世代结果不污染新数据源的行为测试 + 源码守门）。
+
+- **数据源 AI「经验草稿」混入 SSH 服务器运维事件**：用户反馈草稿窗口打开显示的是服务器相关经验，怀疑过滤失效或与 SSH 经验串味。核查真实 `agent.db` 后确认：`ExperienceDistiller` 从 `agent_incident` 蒸馏草稿时，把事件涉及的**全部**资产原样写进 `AssetIds`（常见 `ssh:…,ssh:…,ds:…`）——数据源经 SSH 服务器连接、或只是在事件里被提及时，资产图谱都会把 ssh 与 ds 一起关联（本机 pending 草稿里约 6 条含 `ds:` 的都是这种 `kind=task` 事件草稿）。而 `DatasourceAiExperienceDrafts.ListAsync` 只按「任一资产命中 `ds:<当前数据源>`」过滤，于是服务器巡检/故障事件被显示成本数据源的候选经验。**不是连接层串味，也不是资产识别错误，而是「事件资产多值 + 消费侧口径过宽」**。现：
+  - 新增 `IsOwnedByDatasource` 严格判定：要求 `kind=asset`、`key` 以 `ds-query:<数据源>:` 开头、`evidence` 以 `datasource-ai:<数据源>/` 开头，且 `AssetIds` **唯一**等于 `ds:<当前数据源>`；`ListAsync`（草稿窗口、`DraftCount`、确认/丢弃共用）改用它。
+  - `ConfirmAsync` 确认时资产硬写 `AssetNode.Ds(当前数据源)`，不再沿用草稿的 `AssetIds`，杜绝把 `ssh:`/`app:` 写进结构化经验。
+  - 草稿窗口状态栏显示「已排除 N 条其它来源 / 混合资产（含 SSH 服务器事件）的草稿」，让过滤结果可见。
+  - **召回层同源风险**：本机另有 1 条 `active` 结构化经验 `ssh:313b…,ds:1a8948…`，`SearchAsync` 默认只要求资产交集，会被只请求 `ds:1a8948…` 的数据源 AI 召回。新增 `AssetOwnership.IsStrictlyOwnedBy` 与 `RecallAsync(..., strictAssetOwnership)` 可选参数（默认 false，通用助手/终端 AI 行为不变），在打分与阈值计算前剔除「还带其它资产」的候选；数据源 AI 的 recall 委托开启该模式，未标注资产的通用经验仍保留。
+  - 新增 `AssetOwnershipTests` 3 项、`DatasourceAiExperienceDraftTests` 2 项（含按真实混合资产形态构造的归属判定）。
+
+- **数据源 AI「经验草稿」窗口 UI/UX 改版**：此前窗口把 `ds-query:…` 技术 key 当标题，下面一整段密集文本混排「问题 / 适用范围 / SQL 骨架 / 结论要点 / 占位说明 / 来源证据」，右侧三个按钮竖排，主列表还会出现横向滚动条；只有一条草稿时窗口大半是空白，真正要看的问题与 SQL 反而被埋住。现按信息分层重做：
+  - 新增 `DatasourceAiDraftsWindow.Cards.cs`（partial）：把服务层拼接的 `Content` 解析成 `Question / Sql / Conclusion / Database / KeyShort` 展示字段，只做展示不改写入记忆的原始数据；旧格式或缺字段时回退到 key，不会丢内容。
+  - 卡片布局：问题作标题、序号弱化到右上；脱敏 SQL 骨架用等宽字体独立成块并完整换行（不再被截断）；结论要点单独一行并以强调色标注；库名与骨架指纹退到灰色小字，完整 key / 来源证据放 ToolTip。选中态改为「左侧强调条 + 边框变色」，不再用大色块盖住文字。
+  - 顶部作用域条压成一行（数据源 · 库 + 生效规则），完整说明放 ToolTip，并加「待确认 N 条」与「刷新」；底部改横排操作条「确认生效（主按钮）/ 丢弃 / 关闭」，无选中时两个操作按钮禁用；主列表禁用横向滚动，空列表显示引导文案。
+  - 新增 `DraftsWindowUiTests` 3 项（结构化解析、旧格式回退、XAML 布局守门）。
+
+- **验证**：本轮（数据源 AI 记忆闭环 + 顺手修复 + 工作台串库竞态 + 草稿归属隔离 + 草稿窗口 UI 改版）五个项目串行全过、构建 0 警告 0 错误（Agent 575 / MCP 303 / Core 1262 / Web 171 / App 908，合计 3219 项）；上一轮 P0-1 / P0-2 的验证基线为 3200 项。中途 `AiTerminalBrokerTests.Stop_closes_an_already_finished_terminal_tab` 偶发 20 秒超时一次，单独复跑 1 秒通过、App 全量重跑 908 项全过。为满足结构预算（预算只降不升），数据加载与对象树加载分别拆到 `DbWorkbenchViewModel.DataLoad.cs`、`WorkbenchObjectBrowser.Load.cs` 两个 partial 文件，主文件行数降至 1831 / 231。
+
 ## [1.8.1] - 2026-12-10
 
 ### 新增
@@ -267,7 +337,7 @@
 
 - **SQL 过滤可被注释与 LOAD_FILE 绕过（GitHub issue #6）**：规则此前只对字面量、`--` 与 `/* */` 做清洗，MySQL 的 `#` 行注释会让 `REPLACE #↵INTO` / `SET #↵PASSWORD` 被判为 `Allowed` 而无审批直接执行；`/*!50000 DROP TABLE …*/` 整段被折叠成空白反而放行（比 v1.8.0 更糟）；`\bload\s+file\s*\(` 匹配不到下划线形式 `LOAD_FILE('/etc/hostname')`。现在归一化统一处理 `--` / `#` / `/* */` 注释，版本注释（`/*!…*/`、`/*M!…*/`）只去标记并保留 body 参与匹配，LOAD_FILE 正则改为 `\bload[_\s]+file\s*\(`；同时修正 `GetFirstKeyword` 在注释折叠后留下前导空格时返回空串、导致合法语句（`/*!80000 SELECT 1*/`）被误判 Blocked 的问题。新增 `SqlFilterIssue6Tests` 覆盖 issue 全部 payload 与误报基线；Core 项目 1256 项全过。
 
-- **AI 助手输出碎成大量短行**：`MarkdownRenderer` 此前把每个 `\n` 都变成一个独立 Paragraph。模型用单换行排版（或在思考过程里逐句换行）时，`**13` / `%**（99` 这类片段会被拦腰拆成独立行，右侧大片空白。现在按标准 Markdown 语义处理：单换行是段内软换行（空格连写），只有空行或其它块（标题 / 列表 / 表格 / 代码块 / 引用等）才分段；流式与完成后的渲染一致。新增 `MarkdownRendererTests` 3 项；App 项目 886 项全过。
+- **AI 助手输出碎成大量短行**：`MarkdownRenderer` 此前把每个 `\n` 都变成一个独立 Paragraph。模型用单换行排版（或在思考过程里逐句换行）时，`**13` / `%**（99` 这类片段会被拦腰拆成独立行，右侧大片空白。现在按标准 Markdown 语义处理：单换行是段内软换行（空格连写），只有空行或其它块（标题 / 列表 / 表格 / 代码块 / 引用等）才分段；流式与完成后的渲染一致。另：`MarkdownBox` 流式超过 12000 字符时走纯文本预览的分支此前仍把 `\n` 直接写进 `Run`，终端 AI 助手 / 数据源 AI 在长回答流式阶段同样会碎行；该分支现在统一调用 `MarkdownRenderer.NormalizeSoftBreaks` 折叠单换行、保留空行，预览与最终渲染断行一致。两轮共新增 `MarkdownRendererTests` 8 项；App 项目 891 项全过。
 
 - **Windows 锁屏回来后，应用锁未解锁时 SSH 终端仍能输入**：应用锁窗口此前只对 `MainWindow` 做模态，`SshSessionWindow` 是独立无 Owner 窗口，可从任务栏激活；若锁屏前终端输入宿主持有焦点，激活后键盘事件会继续发往 SSH 会话。现在锁窗口出现即进入全局闸门：其余顶层窗口全部禁用并置顶锁窗口，锁定期间新建的窗口也会被禁用；`TerminalView` 的键盘 / IME / 粘贴 / 清屏 / 鼠标转发入口统一检查 `AppLockGate.IsLocked`，解锁后自动恢复。新增 `AppLockGateTests` 3 项（含闸门与源码守门）；App 项目 883 项全过。
 

@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace LitSSHmcp.Agent;
 
 /// <summary>按工具类型给工具结果分配上下文预算；超限先摘要，再落盘。</summary>
-internal static class ToolResultBudget
+public static class ToolResultBudget
 {
     public const int SnapshotChars = 8000;
     public const int LogChars = 8000;
@@ -13,6 +13,14 @@ internal static class ToolResultBudget
     // 终端诊断（ss/ps/iptables/find 等）输出天然偏大；4k 预览经常刚好丢掉关键段，
     // 给 12k 预览 + 头尾摘要，超过后仍由 spill 句柄按需读取完整内容。
     public const int TerminalChars = 12000;
+    // spill 单页读取上限：与工具结果「预览预算」方向相反（预览要抬高下限，读取要压住上限）。
+    // 终端 AI 会把它自己的 ToolResultMaxChars 抬到 12k，若直接传给 spill，一次 read 就能回 12k，
+    // 连续分页会迅速顶到上下文阈值。这里给独立上限，用户显式设更小的值仍尊重。
+    public const int SpillReadChars = 6000;
+
+    /// <summary>spill 单页读取预算；0 沿用全局「不截断」语义（不主动限制读取总量）。</summary>
+    public static int ResolveSpillRead(int configuredMaxChars) =>
+        configuredMaxChars <= 0 ? 0 : Math.Min(configuredMaxChars, SpillReadChars);
 
     internal static bool IsTerminalTool(string toolName) =>
         toolName is "terminal_exec" or "terminal_sudo" or "terminal_job";

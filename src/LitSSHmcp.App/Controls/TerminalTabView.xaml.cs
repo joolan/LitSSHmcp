@@ -323,7 +323,14 @@ public partial class TerminalTabView : UserControl
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(TerminalSessionViewModel.ShowFileBrowser))
+        {
             ApplyLayout();
+            // 点击浮动工具条「显示/隐藏远程文件」把面板显示出来时，补一次初始化：
+            // 若此前因连接竞争/无 shell 权限账号列目录失败而停在 "."+空列表，
+            // InitializeAsync 会重试（成功后幂等跳过），无需用户再手动点刷新。
+            if (Vm?.ShowFileBrowser == true)
+                _ = Vm.FileBrowser.InitializeAsync();
+        }
         if (e.PropertyName == nameof(TerminalSessionViewModel.IsAiAwaitingManualInput) &&
             _hookedVm?.IsAiAwaitingManualInput == true)
         {

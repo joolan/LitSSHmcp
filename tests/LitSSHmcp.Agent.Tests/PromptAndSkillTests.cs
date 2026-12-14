@@ -57,6 +57,26 @@ public class SystemPromptBuilderTests
     }
 
     [Fact]
+    public void Build_includes_network_change_safety_rules()
+    {
+        var prompt = SystemPromptBuilder.Build(null, null, null);
+
+        Assert.Contains("## 网络与连通性高危变更", prompt);
+        Assert.Contains("切断当前 SSH 控制通道", prompt);
+        Assert.Contains("带外恢复通道", prompt);
+        Assert.Contains("回滚不得与变更写进同一条命令", prompt);
+    }
+
+    [Fact]
+    public void Build_reuses_shared_spill_guidance()
+    {
+        var prompt = SystemPromptBuilder.Build(null, null, null, spillTools: true);
+        Assert.Contains(SpillTools.PromptGuidance, prompt);
+        Assert.DoesNotContain(SpillTools.PromptGuidance,
+            SystemPromptBuilder.Build(null, null, null));
+    }
+
+    [Fact]
     public void Build_handles_nulls()
     {
         var prompt = SystemPromptBuilder.Build(null, null, null);

@@ -93,7 +93,9 @@ public class SqlServerDatasourceTests
     [Fact]
     public void Workbench_and_manage_whitelist_sqlserver()
     {
-        var workbench = Read("src", "LitSSHmcp.App", "ViewModels", "DbWorkbenchViewModel.cs");
+        // 数据加载（含数据源白名单）已拆到 DbWorkbenchViewModel.DataLoad.cs 以满足结构预算
+        var workbench = Read("src", "LitSSHmcp.App", "ViewModels", "DbWorkbenchViewModel.cs")
+                        + Read("src", "LitSSHmcp.App", "ViewModels", "DbWorkbenchViewModel.DataLoad.cs");
         Assert.Contains("ds.Type.Equals(\"sqlserver\", StringComparison.OrdinalIgnoreCase)", workbench);
         Assert.Contains("SupportsDatasourceAi =>", workbench);
 

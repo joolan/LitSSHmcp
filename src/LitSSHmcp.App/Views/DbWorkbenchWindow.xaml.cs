@@ -29,7 +29,7 @@ public partial class DbWorkbenchWindow : FluentWindow
     public DbWorkbenchWindow(DataSourceConfig? initial = null, IAppServices? services = null, bool openAi = false)
     {
         InitializeComponent();
-        _vm = new DbWorkbenchViewModel(services: services);
+        _vm = new DbWorkbenchViewModel(services: services, initialDatasourceId: initial?.Id);
         DataContext = _vm;
         _vm.ConfirmWrite = info => DbWritePreviewWindow.Show(this, info);
         _vm.ObjectDefinitionRequested += node => _ = ShowObjectDefinitionAsync(node);
@@ -483,7 +483,10 @@ public partial class DbWorkbenchWindow : FluentWindow
             return;
 
         if (_aiVm is not null)
+        {
             _aiVm.ManageSessionsRequested -= OpenSessionManager;
+            _aiVm.OpenDraftsRequested -= OpenDrafts;
+        }
         try { _ = _aiVm?.DisposeAsync(); } catch { /* ignore */ }
         _aiDatasourceId = ds.Id;
         _aiDatabase = database;
@@ -494,7 +497,19 @@ public partial class DbWorkbenchWindow : FluentWindow
             sql => InvokeOnUi(() => _vm.InsertAiSql(sql)),
             (sql, result) => InvokeOnUi(() => _vm.ShowAiQueryResult(sql, result)));
         _aiVm.ManageSessionsRequested += OpenSessionManager;
+        _aiVm.OpenDraftsRequested += OpenDrafts;
         AiDrawer.DataContext = _aiVm;
+    }
+
+    private void OpenDrafts()
+    {
+        if (_aiVm?.ExperienceMemory is not { } memory ||
+            _aiDatasourceId is not { Length: > 0 } dsId ||
+            _aiDatabase is not { Length: > 0 } db)
+            return;
+        var window = new DatasourceAiDraftsWindow(memory, dsId, db) { Owner = this };
+        window.ShowDialog();
+        _ = _aiVm.RefreshDraftCountAsync();
     }
 
     private void OpenSessionManager() => _ = ManageSessionsAsync();

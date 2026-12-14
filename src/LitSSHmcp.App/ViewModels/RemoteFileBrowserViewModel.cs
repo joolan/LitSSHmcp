@@ -111,10 +111,13 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
     {
         if (_initialized)
             return;
-        _initialized = true;
 
         var saved = UiPrefs.GetString(PathKey, string.Empty);
-        await LoadAsync(string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved);
+        var ok = await LoadAsync(string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved);
+        // 只有真正加载成功才算初始化完成：首次列目录失败（连接竞争/无 shell 权限账号
+        // home 解析回退 "." 后 "." 也列失败）时保留重试机会，面板重新显示可自愈，
+        // 不再停在 "." + 空列表直到用户手动刷新。
+        _initialized = ok;
     }
 
     private async Task<string> ResolveHomeAsync()
@@ -134,8 +137,10 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
         return ".";
     }
 
-    public async Task LoadAsync(string? path = null)
+    /// <summary>加载目录；返回是否成功。失败时保留原列表与原路径，便于重试与自愈。</summary>
+    public async Task<bool> LoadAsync(string? path = null)
     {
+        var previousPath = CurrentPath;
         if (!string.IsNullOrWhiteSpace(path))
             CurrentPath = path!;
 
@@ -146,36 +151,44 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
             // 文件管理全程走纯 SFTP：不执行 ls 补属主、失败不回退 shell exec，
             // 避免无 shell 权限账号的挂起命令占满连接池。
             var result = await _ssh.ListRemoteFilesSftpOnlyAsync(_server, CurrentPath);
-            Items.Clear();
             if (!result.Success)
             {
+                // 列目录失败（连接竞争/超时）时不要把列表清空、也不要把路径停在
+                // 目标值（尤其 home 解析失败回退的 "."），否则界面会显示 ". + 空列表"。
+                CurrentPath = previousPath;
                 StatusMessage = "读取失败: " + result.Error;
-                return;
+                return false;
             }
 
-            foreach (var file in result.Files
-                         .OrderByDescending(f => f.IsDirectory)
-                         .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
-            {
-                Items.Add(new RemoteFileItem
+            var loaded = result.Files
+                .OrderByDescending(f => f.IsDirectory)
+                .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(f => new RemoteFileItem
                 {
-                    Name = file.Name,
-                    FullName = file.FullName,
-                    IsDirectory = file.IsDirectory,
-                    IsSymbolicLink = file.IsSymbolicLink,
-                    Size = file.Size,
-                    LastModified = file.LastModified,
-                    Permissions = file.Permissions,
-                    Owner = file.Owner
-                });
-            }
+                    Name = f.Name,
+                    FullName = f.FullName,
+                    IsDirectory = f.IsDirectory,
+                    IsSymbolicLink = f.IsSymbolicLink,
+                    Size = f.Size,
+                    LastModified = f.LastModified,
+                    Permissions = f.Permissions,
+                    Owner = f.Owner
+                })
+                .ToList();
+
+            Items.Clear();
+            foreach (var item in loaded)
+                Items.Add(item);
 
             StatusMessage = result.Truncated ? $"{Items.Count} 项（已截断）" : $"{Items.Count} 项";
             UiPrefs.SetString(PathKey, CurrentPath);
+            return true;
         }
         catch (Exception ex)
         {
+            CurrentPath = previousPath;
             StatusMessage = "读取失败: " + ex.Message;
+            return false;
         }
         finally
         {

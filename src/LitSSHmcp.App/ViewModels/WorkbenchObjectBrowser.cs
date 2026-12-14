@@ -13,19 +13,23 @@ internal interface IWorkbenchObjectBrowserHost
     bool Busy { get; set; }
     string StatusMessage { set; }
     IDatasourceDriverRegistry Registry { get; }
-    DataSourceConfig EffectiveForSchema(DataSourceConfig ds);
+    /// <summary>按「本次加载捕获的库」生成生效配置，避免异步期间库变化导致 eff 与 database 错配。</summary>
+    DataSourceConfig EffectiveForSchema(DataSourceConfig ds, string? database);
 }
 
 /// <summary>
 /// 数据库工作台左侧对象浏览：加载表/视图/存储过程、按关键字过滤重建树、懒加载列/索引/外键子节点。
 /// 列/索引集合与 SQL 生成仍留在 ViewModel；本类只负责对象树数据与交互。
 /// </summary>
-internal sealed class WorkbenchObjectBrowser
+internal sealed partial class WorkbenchObjectBrowser
 {
     private readonly IWorkbenchObjectBrowserHost _host;
     private string _filter = string.Empty;
     private int _matched;
     private int _total;
+
+    /// <summary>对象树加载世代：清空/重新加载时自增，旧世代异步结果不得写入集合与状态栏。</summary>
+    private int _schemaGeneration;
 
     public WorkbenchObjectBrowser(IWorkbenchObjectBrowserHost host) => _host = host;
 
@@ -54,6 +58,7 @@ internal sealed class WorkbenchObjectBrowser
 
     public void Clear()
     {
+        _schemaGeneration++;
         Tables.Clear();
         Views.Clear();
         Procedures.Clear();
@@ -63,74 +68,7 @@ internal sealed class WorkbenchObjectBrowser
         Changed?.Invoke();
     }
 
-    /// <summary>加载当前库的表/视图/存储过程并重建对象树。</summary>
-    public async Task LoadSchemaAsync(bool forceRefresh = false)
-    {
-        var ds = _host.SelectedDatasource;
-        var database = _host.SelectedDatabase;
-        if (ds is null || string.IsNullOrWhiteSpace(database)) return;
-        var explorer = _host.Registry.Get(ds.Type) as IDatabaseExplorer;
-        if (explorer is null) return;
-
-        if (forceRefresh && _host.Registry.Get(ds.Type) is IRemoteSqliteMetadataCache cache)
-            cache.InvalidateMetadata(ds);
-
-        _host.Busy = true;
-        try
-        {
-            var eff = _host.EffectiveForSchema(ds);
-            Tables.Clear();
-            var warnings = new List<string>();
-
-            try
-            {
-                foreach (var t in await explorer.ListTablesAsync(eff, database))
-                    Tables.Add(t);
-            }
-            catch (Exception ex)
-            {
-                warnings.Add("表: " + ex.Message);
-            }
-
-            Views.Clear();
-            Procedures.Clear();
-            if (_host.Registry.Get(ds.Type) is ISchemaObjectExplorer objExplorer)
-            {
-                try
-                {
-                    foreach (var v in await objExplorer.ListViewsAsync(eff, database))
-                        Views.Add(v);
-                }
-                catch (Exception ex)
-                {
-                    warnings.Add("视图: " + ex.Message);
-                }
-                try
-                {
-                    foreach (var p in await objExplorer.ListProceduresAsync(eff, database))
-                        Procedures.Add(p);
-                }
-                catch (Exception ex)
-                {
-                    warnings.Add("存储过程: " + ex.Message);
-                }
-            }
-
-            RebuildObjectTree();
-            var status = warnings.Count == 0
-                ? $"表 {Tables.Count} · 视图 {Views.Count} · 存储过程 {Procedures.Count}"
-                : $"部分对象读取失败（{string.Join("；", warnings)}）";
-            if (warnings.Count == 0 && Tables.Count == 0 && Views.Count == 0 &&
-                ds.SqliteLocation == SqliteLocation.RemoteSsh)
-                status += "（远程 SQLite 未发现表；请确认 remotePath 指向有表的库，并检查权限/WAL）";
-            _host.StatusMessage = status;
-        }
-        catch (Exception ex)
-        {
-            _host.StatusMessage = "读取对象失败: " + ex.Message;
-        }
-        finally { _host.Busy = false; }
-    }
+    // LoadSchemaAsync / IsCurrent 见 WorkbenchObjectBrowser.Load.cs
 
     /// <summary>对象节点被选中：同步“表/视图”到宿主 SelectedTable（供预览/生成 SQL）。</summary>
     public void OnTreeNodeSelected(DbTreeNode? node)
@@ -152,7 +90,7 @@ internal sealed class WorkbenchObjectBrowser
             return;
         if (_host.Registry.Get(ds.Type) is not IDatabaseExplorer explorer)
             return;
-        var eff = _host.EffectiveForSchema(ds);
+        var eff = _host.EffectiveForSchema(ds, database);
 
         try
         {

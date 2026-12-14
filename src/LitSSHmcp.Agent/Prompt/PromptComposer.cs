@@ -18,10 +18,11 @@ internal static class PromptComposer
         var sb = new StringBuilder();
         AppendCore(sb);
         SystemPromptBuilder.AppendToolRouting(sb, ctx.AvailableGroups, ctx.SubAgent, ctx.FleetTools, ctx.FleetChangeTools,
-            ctx.AvailableToolNames);
+            ctx.AvailableToolNames, ctx.ToolCatalogTools);
         AppendCapabilityBoundary(sb, ctx.AvailableGroups);
         AppendProfile(sb, ctx.ProfileName);
         AppendSecurity(sb);
+        AppendNetworkChangeSafety(sb);
         SystemPromptBuilder.AppendResponseStyle(sb, ctx.ResponseStyle);
         AppendDiagnosisContract(sb, ctx.DiagnosisTools, ctx.InsightTools);
         AppendWorkspace(sb, ctx);
@@ -75,6 +76,17 @@ internal static class PromptComposer
         sb.AppendLine("- 结论区分“事实 / 推断 / 未知”；事实需有工具或用户信息支撑，证据不足时先取证或明确说不确定。");
     }
 
+    /// <summary>网络/连通性高危变更：这类改动会切断自身控制通道，断连后工具无法撤销，必须在提示词里显式约束。</summary>
+    private static void AppendNetworkChangeSafety(StringBuilder sb)
+    {
+        sb.AppendLine();
+        sb.AppendLine("## 网络与连通性高危变更");
+        sb.AppendLine("- 涉及 `ip route/addr/link`、`iptables`/`nft`、`firewall-cmd`/`ufw`、`nmcli`/`netplan`/ifcfg、`sysctl -w net.*`、sshd/网关/DNS/网卡配置的变更，可能**直接切断当前 SSH 控制通道**（含操作者所在网段），届时你与用户都无法再用工具撤销。");
+        sb.AppendLine("- 执行前必须说明会切断哪些来源与影响面、确认存在带外恢复通道（控制台/IPMI/其它网段/其它可达主机），并向用户明确确认；无带外通道或影响面不清时**不要执行**，改为给出命令让用户自行处理。");
+        sb.AppendLine("- 必须准备可独立执行的回滚命令；回滚不得与变更写进同一条命令、也不得依赖当前 SSH 会话存活。不要把 `sleep ... && 回滚` 这类会随会话一起断掉的写法当作恢复机制。");
+        sb.AppendLine("- 变更后立即验证连通性再给结论；出现失联迹象时停止后续命令，不要反复重试。多台场景先单机验证，不要批量铺开。");
+    }
+
     private static void AppendDiagnosisContract(StringBuilder sb, bool diagnosisTools, bool insightTools)
     {
         if (!diagnosisTools)
@@ -97,7 +109,10 @@ internal static class PromptComposer
         sb.AppendLine();
         sb.AppendLine("## 本地文档工具(工作区)");
         sb.AppendLine("- 文档读写用 ops_doc_read(action=list|read) / ops_doc_write(mode=overwrite|append|patch)；默认维护 OPS_ASSETS.md，路径限制在工作区。");
-        sb.AppendLine("- 默认不要每轮读写资产档案；更新优先 append/patch，只有新建或整体重写才 overwrite。");
+        sb.AppendLine("- 路由规则①：列文件/找路径用 `ops_glob`，不要用 `ops_doc_read(action=list)` 逐层翻目录；搜工作区文件内容用 `ops_grep`（返回 `path:行号:` 与上下文行）。");
+        sb.AppendLine("- 路由规则②：`spill(action=grep)` 只搜**已落盘的工具输出句柄**（`spill://…`），不搜工作区文件；远程日志仍用 `log_find` / `log_grep`。");
+        sb.AppendLine("- 路由规则③：多处替换、需精确匹配数/上下文校验或想先看 diff 时用 `ops_edit`（可先 `dryRun=true` 预览）；单处简单替换、末尾追加或整体重写仍用 `ops_doc_write`。");
+        sb.AppendLine("- 默认不要每轮读写资产档案；更新优先 `ops_edit` 或 append/patch，只有新建或整体重写才 overwrite。");
         if (!string.IsNullOrWhiteSpace(ctx.SessionWorkspaceDir))
         {
             sb.AppendLine($"- 本会话工作目录: `{ctx.SessionWorkspaceDir}`；任务产出写此处的相对路径，目录不可变更。");
@@ -160,7 +175,7 @@ internal static class PromptComposer
         sb.AppendLine();
         sb.AppendLine("## 大输出与委派");
         if (ctx.SpillTools)
-            sb.AppendLine("- 结果提示已落盘为 `spill://…` 时用 `spill(action=\"read\", handle=\"spill://…\", offset, limit)` 分段读取；返回头会给出 `下次 offset=N`，按它翻页、不要猜偏移；单行超长可按 offset 分页或传 `column` 继续读；大 JSON 优先 `spill(action=\"json\", path=...)`（字符串字段会展开换行），定位内容用 `spill(action=\"grep\", ...)`。spill 结果同样受输出预算约束，不要重复读取同一页或重复调用原工具。");
+            sb.AppendLine("- " + SpillTools.PromptGuidance);
         if (ctx.SubAgent)
             sb.AppendLine("- 预计一次只读任务需要 3 个以上工具、跨多台主机或读取大日志时，优先先委派 `run_subagent`；主上下文只保留摘要。");
         if (ctx.FleetTools)

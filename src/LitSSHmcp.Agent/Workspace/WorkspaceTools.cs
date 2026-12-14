@@ -22,7 +22,7 @@ public static class WorkspaceTools
     /// <summary>共享区路径前缀（会话目录模式下访问共享工作区资产）。</summary>
     public const string SharedPrefix = "shared/";
 
-    private const int MaxReadBytes = 200_000;
+    internal const int MaxReadBytes = 200_000;
     private const int MaxWriteChars = 200_000;
 
     public static string ResolveDir(string? configured) =>
@@ -52,9 +52,12 @@ public static class WorkspaceTools
 
         var read = new LocalFunction(
             "ops_doc_read",
-            "工作区文档: action=list 列出文件, action=read 读取文档(默认); " + pathDoc,
+            "工作区文档: action=list 列出文件, action=read 读取文档(默认); read 支持 offset/limit 按行分页与 withLineNumbers 带行号(便于精确引用与 ops_edit 定位); " + pathDoc,
             "{\"type\":\"object\",\"properties\":{" +
             "\"action\":{\"type\":\"string\",\"enum\":[\"list\",\"read\"],\"description\":\"list=列出工作区文档, read=读取文档(默认)\"}," +
+            "\"offset\":{\"type\":\"integer\",\"description\":\"read: 起始行(0 起), 默认 0\"}," +
+            "\"limit\":{\"type\":\"integer\",\"description\":\"read: 读取行数, 默认 0=全部, 上限 2000\"}," +
+            "\"withLineNumbers\":{\"type\":\"boolean\",\"description\":\"read: 输出带行号(格式 行号<TAB>内容), 默认 false\"}," +
             PathProp(pathDoc + "; read 省略则读 OPS_ASSETS.md(共享资产档案); list 可限定目录(如 shared/worklogs 回看工作日志)") + "}}",
             args =>
             {
@@ -62,7 +65,10 @@ public static class WorkspaceTools
                 return action switch
                 {
                     "list" => List(root, shared, ArgumentReader.ReadString(args, "path")),
-                    "read" => Read(root, shared, ArgumentReader.ReadString(args, "path")),
+                    "read" => Read(root, shared, ArgumentReader.ReadString(args, "path"),
+                        ArgumentReader.ReadInt(args, "offset") ?? 0,
+                        ArgumentReader.ReadInt(args, "limit") ?? 0,
+                        ArgumentReader.ReadBool(args, "withLineNumbers", false)),
                     _ => "错误: action 仅支持 list/read"
                 };
             });
@@ -116,7 +122,7 @@ public static class WorkspaceTools
     /// （含来源会话），读取方与后续执行审批可据此识别未审阅产物。仅会话模式（双根）生效；
     /// 单根=旧会话共享区现状行为不打标，避免全量噪音。内容已带标记或非脚本类/非跨根写入则原样返回。
     /// </summary>
-    private static string MaybeStampUnreviewed(string root, string? shared, string full, string content)
+    internal static string MaybeStampUnreviewed(string root, string? shared, string full, string content)
     {
         if (shared is null)
             return content;                                       // 单根模式: 现状行为
@@ -132,7 +138,8 @@ public static class WorkspaceTools
         return $"{UnreviewedStampPrefix} 由 AI 直接写入共享区(未经 ops_promote 桌面确认), 来源会话 {session}\n{content}";
     }
 
-    private static string Read(string root, string? shared, string? path)
+    private static string Read(string root, string? shared, string? path,
+        int offset = 0, int limit = 0, bool withLineNumbers = false)
     {
         var full = Resolve(root, shared, path);
         if (!File.Exists(full))
@@ -140,7 +147,29 @@ public static class WorkspaceTools
         var info = new FileInfo(full);
         if (info.Length > MaxReadBytes)
             return $"(文件过大 {info.Length} 字节, 超过上限 {MaxReadBytes}, 未读取)";
-        return File.ReadAllText(full);
+        var text = File.ReadAllText(full);
+        if (!withLineNumbers && offset <= 0 && limit <= 0)
+            return text;
+
+        // 行号/范围模式：行号从 1 开始展示，offset 为 0 起的起始行（与 spill 一致）。
+        const int maxLineChars = 4000;
+        var lines = text.Split('\n');
+        var start = Math.Clamp(offset, 0, lines.Length);
+        var count = limit <= 0 ? lines.Length - start : Math.Min(Math.Clamp(limit, 1, 2000), lines.Length - start);
+        var sb = new StringBuilder();
+        sb.AppendLine($"[行号从 1 开始; offset={start}, limit={limit}; 共 {lines.Length} 行]");
+        for (var i = start; i < start + count; i++)
+        {
+            var line = lines[i];
+            if (line.EndsWith('\r'))
+                line = line[..^1];
+            if (line.Length > maxLineChars)
+                line = line[..maxLineChars] + "…[截断]";
+            sb.Append(i + 1).Append('\t').AppendLine(line);
+        }
+        if (start + count < lines.Length)
+            sb.Append($"[已显示 {count} 行, 剩余 {lines.Length - start - count} 行; 用 offset={start + count} 继续]");
+        return sb.ToString().TrimEnd();
     }
 
     // 写/追加/打补丁三类**变更**操作写审计（评估报告 §10.A.1 本地工具补审计；读/list 为只读不记, 避免噪音）。
@@ -226,7 +255,7 @@ public static class WorkspaceTools
         return $"已更新 {Rel(root, full, shared)} (替换 1 处)";
     }
 
-    private static void EnsureSharedWriteAllowed(bool sharedWritable, bool isShared)
+    internal static void EnsureSharedWriteAllowed(bool sharedWritable, bool isShared)
     {
         if (isShared && !sharedWritable)
             throw new InvalidOperationException("共享工作区只读(仅管理员可写), 请写入本会话工作目录");
@@ -310,7 +339,7 @@ public static class WorkspaceTools
     private static string Resolve(string root, string? shared, string? path) =>
         ResolveTarget(root, shared, path, out _);
 
-    private static string ResolveTarget(string root, string? shared, string? path, out bool isShared)
+    internal static string ResolveTarget(string root, string? shared, string? path, out bool isShared)
     {
         var useDefault = string.IsNullOrWhiteSpace(path);
         var rel = NormalizeRelative(useDefault ? DefaultDoc : path!.Trim());
@@ -377,7 +406,7 @@ public static class WorkspaceTools
     }
 
     /// <summary>工作日志目录不进入 ops_doc_read(action=list)（避免按天文件挤占文档清单；需要时仍可按路径显式读取）。</summary>
-    private static bool IsWorkLogPath(string relative)
+    internal static bool IsWorkLogPath(string relative)
     {
         var rel = relative.StartsWith(SharedPrefix, StringComparison.OrdinalIgnoreCase)
             ? relative[SharedPrefix.Length..]
@@ -387,7 +416,7 @@ public static class WorkspaceTools
     }
 
     /// <summary>相对展示路径：共享区条目带 shared/ 前缀，主根条目为相对主根路径。</summary>
-    private static string Rel(string root, string full, string? shared)
+    internal static string Rel(string root, string full, string? shared)
     {
         if (shared is not null &&
             Path.GetFullPath(full).StartsWith(shared.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar,

@@ -102,11 +102,14 @@
                                VerticalAlignment="Center" Margin="0,0,8,0"/>
                 </DockPanel>
                 <DockPanel Margin="0,3,0,0">
+                    <ui:Button DockPanel.Dock="Right" Content="刷新" Padding="8,1" Margin="8,0,0,0"
+                               Command="{Binding RefreshContextCommand}" ToolTip="重新读取当前库/表结构"/>
+                    <ui:Button DockPanel.Dock="Right" Content="{Binding DraftCountText}" Padding="8,1" Margin="8,0,0,0"
+                               Command="{Binding OpenDraftsCommand}" Visibility="{Binding DraftsVisibility}"
+                               ToolTip="查看本数据源的候选经验；确认后才会进入 AI 召回"/>
                     <TextBlock Text="{Binding SchemaSummary}" Foreground="{DynamicResource AppTextTertiaryBrush}"
                                FontSize="{DynamicResource AppFontSizeMicro}" TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"/>
-                    <ui:Button DockPanel.Dock="Right" Content="刷新" Padding="8,1" Margin="8,0,0,0"
-                               Command="{Binding RefreshContextCommand}" ToolTip="重新读取当前库/表结构"/>
                 </DockPanel>
                 <TextBlock Text="建议为 AI 会话单独使用只读数据库账号；应用层 SQL 过滤不是数据库权限边界。"
                            Foreground="{DynamicResource AppWarningBrush}"

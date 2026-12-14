@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -56,6 +57,9 @@ public sealed class AgentSession
     private const int MaxTurnAssets = AssetAttribution.MaxAssets;
 
     private IReadOnlyDictionary<string, AgentToolPolicy>? _toolPolicy;
+    private AgentHookEngine? _hooks;
+    private readonly EvidenceLedger _evidenceLedger = new();
+    private readonly ConcurrentDictionary<string, string> _pendingPostChecks = new(StringComparer.Ordinal);
     private bool _planMode;
     private int _turnInProgress;
 
@@ -164,6 +168,14 @@ public sealed class AgentSession
     /// <summary>设置工具级审批策略（会话级，Agent 层）；<c>Deny</c> 的工具在调用前被拦截。</summary>
     public void SetToolPolicy(IReadOnlyDictionary<string, AgentToolPolicy>? policy) => _toolPolicy = policy;
 
+    /// <summary>设置外置确定性 Hook 策略；null 表示关闭（默认）。提示词不参与授权判定。</summary>
+    public void SetHooks(AgentHookPolicy? policy) => _hooks = policy is null ? null : new AgentHookEngine(policy);
+
+    /// <summary>从外置文件加载 Hook 策略（版本不兼容/JSON 非法时抛异常，不静默放行）。</summary>
+    public void SetHookFile(string path) => SetHooks(AgentHookPolicy.LoadFromFile(path));
+
+    public EvidenceLedger Evidence => _evidenceLedger;
+
     /// <summary>设置计划模式（运行期标志）：不改系统提示/工具集，仅每轮附提示并拦截写工具。</summary>
     public void SetPlanMode(bool planMode) => _planMode = planMode;
 
@@ -244,6 +256,9 @@ public sealed class AgentSession
     internal bool IsDenied(string toolName) =>
         _toolPolicy is not null && _toolPolicy.TryGetValue(toolName, out var policy) && policy == AgentToolPolicy.Deny;
 
+    private static string PostCheckKey(string? callId) =>
+        string.IsNullOrWhiteSpace(callId) ? "auto-" + Guid.NewGuid().ToString("N")[..8] : callId!;
+
     /// <summary>本地工具（工作区文档/记忆/技能/落盘等）的调用轮次不占用「最大工具轮数」。</summary>
     private bool IsLocalTool(string toolName) =>
         _toolsByName.TryGetValue(toolName, out var tool) && tool.IsLocal;
@@ -301,6 +316,12 @@ public sealed class AgentSession
             return "(工具已被当前会话策略禁用)";
         if (!_toolsByName.TryGetValue(toolName, out var tool))
             return $"(当前会话不可用工具: {toolName}; 请检查 profile/工具分组)";
+        if (_hooks is not null)
+        {
+            var decision = _hooks.EvaluatePre(toolName, arguments, tool);
+            if (decision.Blocked)
+                return $"({decision.Message})";
+        }
         return await tool.InvokeAsync(arguments, ct);
     }
 
@@ -459,6 +480,9 @@ public sealed class AgentSession
 
     private async Task SendCoreAsync(IReadOnlyList<AIContent> userContents, IProgress<AgentEvent>? progress, CancellationToken ct)
     {
+        // 证据 ambient scope：本轮所有工具结果产生真实 evidenceId，诊断报告据此校验（P0-4）。
+        using var evidenceScope = _evidenceLedger.BeginScope();
+        _pendingPostChecks.Clear();
         var userText = string.Concat(userContents.OfType<TextContent>().Select(t => t.Text));
         _workingMemory.SetGoal(userText);
         _turnAssets.Clear();
@@ -967,6 +991,16 @@ public sealed class AgentSession
             foreach (var message in transientContext)
                 Messages.Remove(message);
             _activeDynamicContext.Clear();
+            // 后置检查未满足：相关调用标记为未验证，禁止在报告中被当作「已验证成功」。
+            foreach (var pending in _pendingPostChecks)
+            {
+                _evidenceLedger.MarkUnverified(pending.Key);
+                progress?.Report(new AgentEvent(AgentEventKind.Warning,
+                    Text: $"工具调用要求后置检查 {pending.Value}，本轮未执行；相关结果已标记为未验证",
+                    CallId: pending.Key));
+            }
+            _pendingPostChecks.Clear();
+
             // 本轮工具实际触达的资产，供回合结束后的记忆写入做归属（失败/取消轮也会保留已解析结果）。
             LastTurnAssetIds = _turnAssets.Count == 0
                 ? Array.Empty<string>()
@@ -1257,6 +1291,34 @@ public sealed class AgentSession
         if (!_toolsByName.TryGetValue(name, out var tool))
             return (false, ToolFailureHints.Append(name, $"未知工具: {name}"), 0);
 
+        // 确定性 Hook：授权/证据/审批判定只看外置规则与参数，不看模型说了什么。
+        string? idempotencyFingerprint = null;
+        if (_hooks is not null)
+        {
+            var decision = _hooks.EvaluatePre(name, arguments, tool);
+            if (decision.Blocked)
+                return (false, decision.Message, 0);
+            if (!string.IsNullOrWhiteSpace(decision.RequiredPostTool))
+                _pendingPostChecks[PostCheckKey(callId)] = decision.RequiredPostTool!;
+        }
+        // 本次调用若满足了其他调用登记的后置检查，解除其未验证标记。
+        foreach (var pending in _pendingPostChecks
+                     .Where(p => string.Equals(p.Value, name, StringComparison.OrdinalIgnoreCase))
+                     .Select(p => p.Key).ToList())
+            _pendingPostChecks.TryRemove(pending, out _);
+
+        if (!tool.ReadOnly &&
+            ArgumentReader.ReadString(arguments ?? new Dictionary<string, object?>(), "idempotencyKey") is { } idem &&
+            !string.IsNullOrWhiteSpace(idem))
+        {
+            idempotencyFingerprint = EvidenceLedger.ComputeKey(name, idem, arguments);
+            if (_evidenceLedger.TryGetIdempotent(idempotencyFingerprint, out var cached))
+            {
+                _evidenceLedger.Record(name, callId, true);
+                return (true, $"[幂等命中，未重复执行] {cached}", 0);
+            }
+        }
+
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var heartbeat = ReportToolProgressHeartbeatAsync(name, callId, stopwatch, progress, heartbeatCts.Token);
@@ -1288,6 +1350,22 @@ public sealed class AgentSession
                         var awaitedText = await TryAwaitJobResultAsync(name, resultText, arguments, progress, ct);
                         if (awaitedText is not null)
                             resultText = awaitedText;
+
+                        if (_hooks is not null)
+                        {
+                            var post = _hooks.EvaluatePost(name, resultText);
+                            if (!string.IsNullOrWhiteSpace(post.Message))
+                            {
+                                resultText += "\n[Hook 未验证] " + post.Message;
+                                _evidenceLedger.MarkUnverified(callId);
+                                progress?.Report(new AgentEvent(AgentEventKind.Warning,
+                                    Text: post.Message, ToolName: name, CallId: callId));
+                            }
+                        }
+                        if (idempotencyFingerprint is not null)
+                            _evidenceLedger.RecordIdempotent(idempotencyFingerprint, resultText);
+                        _evidenceLedger.Record(name, callId, true);
+                        // 证据 ID 只进账本与 UI 轨迹，不污染喂回模型的工具结果文本。
                         return (true, resultText, stopwatch.ElapsedMilliseconds);
                     }
 
@@ -1956,6 +2034,12 @@ public sealed class AgentSession
 
         if (!_toolsByName.TryGetValue(name, out var tool))
             return (false, $"未知工具: {name}", 0);
+        if (_hooks is not null)
+        {
+            var decision = _hooks.EvaluatePre(name, arguments, tool);
+            if (decision.Blocked)
+                return (false, decision.Message, 0);
+        }
 
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         try

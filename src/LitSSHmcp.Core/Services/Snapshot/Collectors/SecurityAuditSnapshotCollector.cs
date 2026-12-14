@@ -44,6 +44,10 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
 
     private const string PortsCommand = "ss -H -tlnp 2>/dev/null";
 
+    // 结构化 sudo 授权探测：sudo -n -l 非交互列出当前用户免密授权（-n 不 prompting，失败快速返回空），
+    // 必须普通账号执行（sudo 包裹后会列出 root 的权限而非登录用户）。与 sudoers 原文一起交给解析器。
+    private const string SudoListCommand = "sudo -n -l 2>/dev/null | head -200";
+
     /// <summary>高危端口 → (服务名, 风险级别)。仅在公网绑定(0.0.0.0/::/* 或非回环具体地址)时告警。</summary>
     public static readonly IReadOnlyDictionary<int, (string Name, string Severity)> HighRiskPorts =
         new Dictionary<int, (string, string)>
@@ -95,6 +99,12 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
         if (!accResult.Success && accResult.ErrorKind is not null)
             return CollectorResult.FromCommandFailure(accResult) with { DurationMs = sw.Elapsed.TotalMilliseconds };
 
+        // sudo 授权结构化：sudo -n -l 必须普通账号执行（提权后会列 root 权限）；失败只是空结果，不算采集失败。
+        // 传输层致命错误仍按失败处理（与其余命令同源，提前中止更省时）。
+        var sudoResult = await context.ExecuteAsync(SudoListCommand, false, ct);
+        if (!sudoResult.Success && sudoResult.ErrorKind is not null)
+            return CollectorResult.FromCommandFailure(sudoResult) with { DurationMs = sw.Elapsed.TotalMilliseconds };
+
         // 端口优先复用 portmap 采集器的解析结果（Order 20 在本采集器之前）；
         // 单测/独立调用没有缓存时再执行一次 ss 兜底。
         List<Dictionary<string, object?>> listeners;
@@ -138,7 +148,19 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
 
         var exposedPorts = FindExposedPorts(listeners);
 
-        var findings = BuildFindings(ssh, firewall, fail2ban, mysql, exposedPorts, emptyPw, nopasswd, remoteGrants);
+        // sudo -n -l（当前用户免密权限）+ sudoers NOPASSWD 原文 → 结构化授权。
+        // sudo -l 失败(需密码/未授权)为空属正常，不代表快照失败；能拿到多少列多少。
+        var sudoText = (sudoResult.Output ?? string.Empty) + "\n" + string.Join('\n', nopasswd);
+        var sudoGrants = SudoGrantParser.Parse(sudoText);
+        // 去重: sudo -l 与 sudoers 原文常重复同一命令。
+        sudoGrants = sudoGrants
+            .GroupBy(g => $"{g.Subject}|{g.RunAs}|{g.Command}|{g.NoPassword}", StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderByDescending(g => g.Risk is "high" ? 3 : g.Risk is "medium" ? 2 : g.Risk is "low" ? 1 : 0)
+            .ThenBy(g => g.Command, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var findings = BuildFindings(ssh, firewall, fail2ban, mysql, exposedPorts, emptyPw, nopasswd, remoteGrants, sudoGrants);
         var summary = new Dictionary<string, object?>
         {
             ["high"] = findings.Count(f => (string?)f["severity"] == "high"),
@@ -179,6 +201,16 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
             ["exposedHighRiskPorts"] = exposedPorts,
             ["emptyPasswordAccounts"] = emptyPw,
             ["nopasswdSudo"] = nopasswd,
+            ["sudoGrants"] = sudoGrants.Select(g => g.ToDictionary()).ToList(),
+            ["sudoGrantsSummary"] = new Dictionary<string, object?>
+            {
+                ["total"] = sudoGrants.Count,
+                ["enumerated"] = !string.IsNullOrWhiteSpace(sudoResult.Output),
+                ["high"] = sudoGrants.Count(g => g.Risk == "high"),
+                ["medium"] = sudoGrants.Count(g => g.Risk == "medium"),
+                ["serviceCommands"] = sudoGrants.Count(g => g.Category is "service-control" or "service-read" or "service-other"),
+                ["wgCommands"] = sudoGrants.Count(g => g.Category is "network-tool" or "network-read")
+            },
             ["findings"] = findings,
             ["summary"] = summary
         };
@@ -380,7 +412,8 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
         List<Dictionary<string, object?>> exposedPorts,
         List<string> emptyPw,
         List<string> nopasswd,
-        List<MysqlRemoteGrant>? remoteGrants = null)
+        List<MysqlRemoteGrant>? remoteGrants = null,
+        List<SudoGrant>? sudoGrants = null)
     {
         var findings = new List<Dictionary<string, object?>>();
         void Add(string severity, string id, string title, string? detail, string? evidence = null) =>
@@ -464,6 +497,22 @@ public sealed class SecurityAuditSnapshotCollector : ISnapshotCollector
             Add("high", "EMPTY_PASSWORD_ACCOUNT", "系统账户存在空口令", null, user);
         foreach (var line in nopasswd)
             Add("medium", "SUDO_NOPASSWD", "sudoers 含 NOPASSWD(免密提权)", null, line);
+
+        // 结构化授权：把"普通用户可免密操作的系统服务 / WireGuard / 高权命令"单列出来，
+        // 与笼统的 SUDO_NOPASSWD 区分——限定到具体实例(如 wg-quick@wg0)不构成通用 root，但仍是明确权限面。
+        foreach (var g in sudoGrants ?? new List<SudoGrant>())
+        {
+            if (!g.NoPassword)
+                continue;
+            if (g.Category is "service-control" or "network-tool" or "full-root" or "shell" or "user-management" or "firewall")
+            {
+                var scope = g.Scoped ? "限定实例/参数" : "未限定参数";
+                Add(g.Risk, "SUDO_" + g.Category.ToUpperInvariant(),
+                    $"sudo 免密授权: {g.Category}（{scope}）",
+                    $"{g.Subject} 可以 {g.RunAs} 身份免密执行: {g.Command}",
+                    g.Command);
+            }
+        }
 
         // 公网暴露高危端口
         foreach (var exposed in exposedPorts)

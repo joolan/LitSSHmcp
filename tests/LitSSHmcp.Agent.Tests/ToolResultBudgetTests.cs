@@ -49,6 +49,18 @@ public class ToolResultBudgetTests
     }
 
     [Fact]
+    public void ResolveSpillRead_caps_single_page_below_terminal_preview_budget()
+    {
+        // spill 是「读取上限」，与终端预览预算（抬高下限）方向相反，不能共用一个值。
+        Assert.True(ToolResultBudget.SpillReadChars < ToolResultBudget.TerminalChars);
+        Assert.Equal(4000, ToolResultBudget.ResolveSpillRead(4000));          // 默认配置不变
+        Assert.Equal(1000, ToolResultBudget.ResolveSpillRead(1000));          // 更小值仍尊重
+        Assert.Equal(ToolResultBudget.SpillReadChars, ToolResultBudget.ResolveSpillRead(12000));
+        Assert.Equal(ToolResultBudget.SpillReadChars, ToolResultBudget.ResolveSpillRead(20000));
+        Assert.Equal(0, ToolResultBudget.ResolveSpillRead(0));                 // 0 = 不截断
+    }
+
+    [Fact]
     public void Terminal_summary_keeps_command_exit_and_head_tail()
     {
         var output = "FIRST-LINE\n" + new string('x', 9000) + "\nLAST-ERROR";

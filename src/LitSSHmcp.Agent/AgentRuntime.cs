@@ -156,6 +156,18 @@ public sealed class AgentRuntime : IAsyncDisposable
         Session.SetToolPolicy(policy);
     }
 
+    private AgentHookPolicy? _hookPolicy;
+
+    /// <summary>设置外置确定性 Hook 策略（对当前与后续重建的会话生效）。</summary>
+    public void SetHooks(AgentHookPolicy? policy)
+    {
+        _hookPolicy = policy;
+        Session.SetHooks(policy);
+    }
+
+    /// <summary>从外置文件加载 Hook 策略并应用；版本不兼容/JSON 非法时抛异常。</summary>
+    public void SetHookFile(string path) => SetHooks(AgentHookPolicy.LoadFromFile(path));
+
     private string ApplyReadOnlyNote(string prompt) => _readOnlyNote is null ? prompt : prompt + _readOnlyNote;
 
     private string BuildPrompt() =>
@@ -272,12 +284,24 @@ public sealed class AgentRuntime : IAsyncDisposable
                 _onPlan(items);
             }));
         }
+
+        // 会话级工具目录（由 mcp_usage_guide 升级）：只从本次会话真实注册的工具生成。
+        // local_shell 等由配置开关控制的工具未启用时根本不在 tools 里，自然不会进目录。
+        // 旧 guide 对主助手模型隐藏（宿主仍可调用、外部 MCP 客户端不受影响），避免两套目录并存。
+        var hiddenForModel = new HashSet<string>(ModelHiddenLocalTools, StringComparer.Ordinal)
+        {
+            "mcp_usage_guide"
+        };
+        tools.Add(ToolCatalogTool.Create(tools, hiddenForModel));
+
         session = new AgentSession(client, provider, tools, _prompt, _config, history, _recall, _spill,
             roundNotifier: _roundNotifier, graphContext: _graphContext, budgetCheck: budgetCheck,
             onUsageDelta: budget is null ? null : budget.Add, workLog: _workLog, assetGraph: _assetGraph,
             workingMemoryJson: Session?.WorkingMemory.ExportJson() ?? _initialWorkingMemoryJson,
-            modelHiddenTools: ModelHiddenLocalTools);
+            modelHiddenTools: hiddenForModel);
         session.SetToolPolicy(_toolPolicy);
+        if (_hookPolicy is not null)
+            session.SetHooks(_hookPolicy);
         session.SetPlanMode(_planMode);
         session.SetPlanProvider(() => latestPlan);
         session.SetToolLimitContinuation(_toolLimitContinuation);
@@ -528,6 +552,9 @@ public sealed class AgentRuntime : IAsyncDisposable
         var sharedWritable = ownerRole is null || isAdmin;
         var workspaceTools = WorkspaceTools.Create(workspaceRoot, sessionRoot is null ? null : sharedRoot,
             sharedWritable).ToList();
+        // P0-1/P0-2 本地 Harness 原语：工作区级检索与精确补丁编辑。
+        var searchTools = SearchTools.Create(workspaceRoot, sessionRoot is null ? null : sharedRoot);
+        var editTools = new[] { EditTools.Create(workspaceRoot, sessionRoot is null ? null : sharedRoot, sharedWritable) };
         // 桌面端工作日志恒落在共享工作区（不随会话目录删除/清扫），Web 端由宿主显式关闭。
         var workLog = enableWorkLog
             ? WorkLogStore.TryCreate(config.WorkLog ?? new AgentWorkLogConfig(), sharedRoot, ownerUserId,
@@ -547,7 +574,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         var spill = TryCreateSpill(config, ownerUserId, scopeSpillByOwner);
         var spillTools = spill is null
             ? new List<IAgentTool>()
-            : SpillTools.Create(spill, ToolResultBudget.Resolve("spill", config.ToolResultMaxChars)).ToList();
+            : SpillTools.Create(spill, ToolResultBudget.ResolveSpillRead(config.ToolResultMaxChars)).ToList();
 
         // 记忆先于工具装配：memory != null 时注册 ops_memory_*（否则不暴露，提示词同步不注入该段）
         var (memory, memoryDisabledReason) = await TryCreateMemoryAsync(config, provider, ownerUserId,
@@ -637,11 +664,15 @@ public sealed class AgentRuntime : IAsyncDisposable
             profileName: ToolProfileFilter.Display(config.Profile),
             diagnosisTools: diagnosisEnabled,
             insightTools: insightTool is not null,
-            availableToolNames: mcpTools.Select(t => t.Name).ToArray());
+            toolCatalogTools: true,
+            availableToolNames: mcpTools.Select(t => t.Name)
+                .Where(n => !string.Equals(n, "mcp_usage_guide", StringComparison.OrdinalIgnoreCase))
+                .ToArray());
         };
 
         // 主代理基础工具 = MCP + 工作区文档 + 技能参考 + 落盘读取 + 记忆/脚本登记 + 宿主注入的本地工具（不含子代理/计划，它们依赖 client/回调，按会话构建）
-        var baseTools = mcpTools.Concat(workspaceTools).Concat(skillTools).Concat(spillTools)
+        var baseTools = mcpTools.Concat(workspaceTools).Concat(searchTools).Concat(editTools)
+            .Concat(skillTools).Concat(spillTools)
             .Concat(memoryTools).Concat(incidentTools)
             .Concat(diagnosisEnabled ? new[] { opsRecordTool } : Array.Empty<IAgentTool>())
             .Concat(insightTool is null ? Array.Empty<IAgentTool>() : new[] { insightTool })
@@ -653,7 +684,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         // 或“只写本地缓存、远端仅固定只读命令”的安全探测白名单；本地 skill/spill 工具
         // 无远端副作用，保持放行。避免隔离子代理在用户不可见处执行写操作（含提示词注入诱发的路径）。
         var subTools = mcpTools.Where(ToolProfileFilter.IsProfileReadOnly)
-            .Concat(skillTools).Concat(spillTools).ToList();
+            .Concat(searchTools).Concat(skillTools).Concat(spillTools).ToList();
         // profile 的本地工具白名单（远程工具已在上方按分组/只读裁剪）。
         baseTools = baseTools.Where(t => t.ToolGroup is not null ||
                                          ToolProfileFilter.AllowsLocal(t.Name, config.Profile)).ToList();
@@ -685,6 +716,19 @@ public sealed class AgentRuntime : IAsyncDisposable
         var runtime = new AgentRuntime(hosts, mcpWarnings, hostStatuses, provider, memory, fleetPlans, ownerUserId ?? "local", sessionId, memoryDisabledReason, config, promptBuilder, activeAgent, baseTools, subTools, roundNotifier, onPlan, recall, graphContext, spill, workLog, history, assetGraph, toolLimitContinuation, workingMemoryJson, builtinLease);
         fleetRuntime = runtime;
         runtime.WorkspaceRoot = workspaceRoot;
+        // P0-3 外置 Hook：工作区根 agent-hooks.json 存在时加载；版本/JSON 错误显式告警，不静默放行。
+        var hookPolicyPath = Path.Combine(sharedRoot, AgentHookPolicy.DefaultFileName);
+        if (File.Exists(hookPolicyPath))
+        {
+            try
+            {
+                runtime.SetHookFile(hookPolicyPath);
+            }
+            catch (Exception ex)
+            {
+                mcpWarnings.Add($"Hook 策略加载失败（未启用）: {ex.Message}");
+            }
+        }
         if (activeSkillIds is { Count: > 0 })
             runtime.SetActiveSkills(activeSkillIds);
         if (planMode)

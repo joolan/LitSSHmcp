@@ -40,11 +40,12 @@ public class SnapshotTools
     }
 
     [McpServerTool(Name = "ssh_snapshot_get", UseStructuredContent = true, OutputSchemaType = typeof(SnapshotDto), ReadOnly = true, Idempotent = true, OpenWorld = true)]
-    [Description("查询服务器整机快照(默认最新一份)。默认只返回各维度概览(status/关键指标/数据大小)，需要完整数据用 section 指定或 detail=\"full\"。从未生成过会提示用 ssh_snapshot_refresh")]
+    [Description("查询服务器整机快照(默认最新一份)。默认只回各维度概览；section 取单维度、section+key 下钻单指标、detail=\"full\" 取全部。未生成过会提示 ssh_snapshot_refresh")]
     public async Task<SnapshotDto> GetSnapshot(
         [Description("服务器 ID/名称/主机名")] string serverId,
         [Description("可选: 指定快照ID取某一份历史; 不传则取该服务器最新一份")] long? snapshotId = null,
         [Description("可选: 只取某维度完整数据, 取值 resource/portmap/docker/nginx_tls/systemd/security/accounts; 不传则返回概览")] string? section = null,
+        [Description("可选: 配合 section 下钻到具体指标, 点路径支持数组下标, 如 userManager.summary / disks.0.usedPercent / sudoGrants; 输出远小于整维度")] string? key = null,
         [Description("可选: summary(默认,各维度概览)/full(全部完整数据,较大)")] string? detail = null,
         [Description("可选: accounts 维度按用户名过滤（精确或包含，忽略大小写）")] string? account = null,
         [Description("可选: accounts 维度按风险过滤 high/medium/normal（也接受 高/中/正常）")] string? riskLevel = null,
@@ -78,7 +79,7 @@ public class SnapshotTools
             snapshot.Status.ToString(), CommandStatus.Executed, AuditCategory.Meta);
 
         var resultDto = BuildDto(server, snapshot, events, recent, success: true, status: "ok",
-            section: section, full: SnapshotRequest.IsFull(detail), account: account, riskLevel: riskLevel);
+            section: section, full: SnapshotRequest.IsFull(detail), account: account, riskLevel: riskLevel, key: key);
         if (SnapshotRequest.IsFull(detail) && (string.IsNullOrWhiteSpace(section) ||
                                string.Equals(section.Trim(), "nginx_tls", StringComparison.OrdinalIgnoreCase)))
             await TryInjectNginxConfigAsync(server, snapshot, resultDto.Data, cancellationToken);
@@ -86,10 +87,11 @@ public class SnapshotTools
     }
 
     [McpServerTool(Name = "ssh_snapshot_refresh", UseStructuredContent = true, OutputSchemaType = typeof(SnapshotDto), ReadOnly = false, Idempotent = false, Destructive = false, OpenWorld = true)]
-    [Description("重新采集服务器整机快照(典型10-30秒,同一服务器单飞);多机/长任务可用 job_start(operation=ssh_snapshot_refresh)。默认返回概览,section/detail 取完整数据。")]
+    [Description("重新采集服务器整机快照(典型10-30秒,同服单飞);长任务用 job_start(operation=ssh_snapshot_refresh)。默认概览,section 取单维度、配合 key 下钻、detail=full 取全部。")]
     public async Task<SnapshotDto> RefreshSnapshot(
         [Description("服务器 ID/名称/主机名")] string serverId,
         [Description("可选: 返回某维度完整数据, 取值 resource/portmap/docker/nginx_tls/systemd/security/accounts; 不传则返回概览")] string? section = null,
+        [Description("可选: 配合 section 下钻到具体指标, 点路径支持数组下标, 如 userManager.summary / sudoGrants")] string? key = null,
         [Description("可选: summary(默认,各维度概览)/full(全部完整数据,较大)")] string? detail = null,
         [Description("可选: 忽略最短刷新间隔强制重采(默认 false)")] bool force = false,
         [Description("可选: quick=resource+portmap+systemd+security；full=全部（默认）")] string? profile = null,
@@ -103,7 +105,7 @@ public class SnapshotTools
 
         var options = config.Snapshot ?? new SnapshotConfig();
         var collectSections = SnapshotRequest.ParseSections(profile, sections);
-        return await RefreshCoreAsync(server, options, section, detail, force, collectSections,
+        return await RefreshCoreAsync(server, options, section, detail, key, force, collectSections,
             progress: null, cancellationToken);
     }
 
@@ -125,6 +127,7 @@ public class SnapshotTools
 
                 var section = GetStringArg(arguments, "section");
                 var detail = GetStringArg(arguments, "detail");
+                var key = GetStringArg(arguments, "key");
                 var force = GetBoolArg(arguments, "force");
                 var collectSections = SnapshotRequest.ParseSections(
                     GetStringArg(arguments, "profile"), GetStringArg(arguments, "sections"));
@@ -146,7 +149,7 @@ public class SnapshotTools
                         }, JsonOutput.Options)),
                         p => p.Phase == "collector_start" ? JobEventKinds.Phase : JobEventKinds.Progress);
 
-                    var dto = await RefreshCoreAsync(server, options, section, detail, force,
+                    var dto = await RefreshCoreAsync(server, options, section, detail, key, force,
                         collectSections, progress, ct2);
                     return dto.Success
                         ? JobManager.JobOutcome.Succeed(dto)
@@ -158,7 +161,7 @@ public class SnapshotTools
     public const string JobOperation = "ssh_snapshot_refresh";
 
     private async Task<SnapshotDto> RefreshCoreAsync(SshServerConfig server, SnapshotConfig options,
-        string? section, string? detail, bool force, IReadOnlyCollection<string>? collectSections,
+        string? section, string? detail, string? key, bool force, IReadOnlyCollection<string>? collectSections,
         IProgress<SnapshotProgress>? progress, CancellationToken cancellationToken)
     {
         var result = await _snapshotService.RefreshAsync(server, options, collectSections, force,
@@ -173,7 +176,7 @@ public class SnapshotTools
                 var cachedEvents = await _snapshotStore.GetEventsAsync(cachedSnapshot.Id, 50, cancellationToken);
                 var cachedRecent = await _snapshotStore.GetRecentAsync(server.Id, 10, cancellationToken);
                 var cached = BuildDto(server, cachedSnapshot, cachedEvents, cachedRecent, success: true,
-                    status: "fresh", section: section, full: SnapshotRequest.IsFull(detail));
+                    status: "fresh", section: section, full: SnapshotRequest.IsFull(detail), key: key);
                 if (SnapshotRequest.IsFull(detail) && (string.IsNullOrWhiteSpace(section) ||
                                        string.Equals(section.Trim(), "nginx_tls", StringComparison.OrdinalIgnoreCase)))
                     await TryInjectNginxConfigAsync(server, cachedSnapshot, cached.Data, cancellationToken);
@@ -218,7 +221,7 @@ public class SnapshotTools
             success: succeeded,
             status: succeeded ? "succeeded" : "failed",
             error: succeeded ? null : result.Error,
-            section: section, full: SnapshotRequest.IsFull(detail));
+            section: section, full: SnapshotRequest.IsFull(detail), key: key);
         if (snapshot is not null && SnapshotRequest.IsFull(detail) &&
             (string.IsNullOrWhiteSpace(section) ||
              string.Equals(section.Trim(), "nginx_tls", StringComparison.OrdinalIgnoreCase)))
@@ -300,7 +303,8 @@ public class SnapshotTools
         string? section = null,
         bool full = false,
         string? account = null,
-        string? riskLevel = null)
+        string? riskLevel = null,
+        string? key = null)
     {
         var summaryView = !full && string.IsNullOrWhiteSpace(section);
         var visibleEvents = summaryView
@@ -337,9 +341,9 @@ public class SnapshotTools
         dto.DurationMs = snapshot.DurationMs;
         dto.Escalation = snapshot.Escalation;
         dto.CollectorVersion = snapshot.CollectorVersion;
-        dto.Data = BuildDataView(snapshot.DataJson, section, full, account, riskLevel);
+        dto.Data = BuildDataView(snapshot.DataJson, section, full, account, riskLevel, key);
         if (summaryView)
-            dto.Hint = "summary 已压缩 events/recent；需要完整事件或全部数据用 detail=\"full\"，单维度用 section=...";
+            dto.Hint = "summary 已压缩 events/recent；单维度用 section=...，再细可用 key 下钻到具体指标（如 section=\"security\", key=\"sudoGrants\"），全部数据用 detail=\"full\"";
         return dto;
     }
 
@@ -348,6 +352,8 @@ public class SnapshotTools
     private const int SummaryMaxArray = 5;
     private const int SectionMaxString = 800;
     private const int SectionMaxArray = 200;
+    private const int KeyMaxString = 800;
+    private const int KeyMaxArray = 200;
     private const int FullMaxString = 2000;
     private const int FullMaxArray = 1000;
 
@@ -357,13 +363,13 @@ public class SnapshotTools
         ["portmap"] = new[] { "counts", "truncated", "elevated" },
         ["docker"] = new[] { "available", "daemonRunning", "serverVersion", "counts" },
         ["nginx_tls"] = new[] { "available", "serverType", "version", "configHash", "configFallback", "serverCount", "certificateCount", "expiringSoonDays", "expiringSoon", "domains" },
-        ["systemd"] = new[] { "systemState", "total", "counts", "failed" },
-        ["security"] = new[] { "summary", "findings", "exposedHighRiskPorts", "emptyPasswordAccounts", "nopasswdSudo" },
+        ["systemd"] = new[] { "systemState", "total", "counts", "failed", "userManager" },
+        ["security"] = new[] { "summary", "findings", "exposedHighRiskPorts", "emptyPasswordAccounts", "nopasswdSudo", "sudoGrants", "sudoGrantsSummary" },
         ["accounts"] = new[] { "summary", "findings", "shadowReadable" }
     };
 
     internal static Dictionary<string, object?>? BuildDataView(string? dataJson, string? section, bool full,
-        string? account = null, string? riskLevel = null)
+        string? account = null, string? riskLevel = null, string? key = null)
     {
         if (string.IsNullOrWhiteSpace(dataJson))
             return null;
@@ -377,21 +383,35 @@ public class SnapshotTools
 
         var sections = root["sections"] as JsonObject;
 
+        // key 下钻必须配合 section：先定位维度再走路径，否则无上下文可寻址
+        if (!string.IsNullOrWhiteSpace(key) && string.IsNullOrWhiteSpace(section))
+        {
+            var guard = BaseMeta(root);
+            guard["view"] = "key";
+            guard["error"] = "key 需配合 section 使用：先指定维度，再用点路径下钻（如 section=\"security\", key=\"sudoGrants\"）";
+            guard["available"] = BuildAvailable(sections);
+            return ToDictionary(guard);
+        }
+
         if (!string.IsNullOrWhiteSpace(section))
         {
-            var key = FindSectionKey(sections, section!.Trim());
+            var sectionKey = FindSectionKey(sections, section!.Trim());
             var result = BaseMeta(root);
             result["view"] = "section";
-            if (key is null)
+            if (sectionKey is null)
             {
                 result["error"] = $"未知维度 '{section}'";
                 result["available"] = BuildAvailable(sections);
+            }
+            else if (!string.IsNullOrWhiteSpace(key))
+            {
+                BuildKeyView(result, sections![sectionKey], sectionKey, key.Trim());
             }
             else
             {
                 result["sections"] = new JsonObject
                 {
-                    [key] = CompactSection(key, sections![key], full, account, riskLevel)
+                    [sectionKey] = CompactSection(sectionKey, sections![sectionKey], full, account, riskLevel)
                 };
             }
             return ToDictionary(result);
@@ -407,7 +427,7 @@ public class SnapshotTools
 
         var summary = BaseMeta(root);
         summary["view"] = "summary";
-        summary["hint"] = "默认仅返回各维度概览; 需要某维度完整数据用 section=resource|portmap|docker|nginx_tls|systemd|security|accounts, 或 detail=\"full\" 取全部";
+        summary["hint"] = "默认仅返回各维度概览; 需要某维度完整数据用 section=resource|portmap|docker|nginx_tls|systemd|security|accounts, 再细可配合 key 点路径下钻单个指标(如 section=\"security\", key=\"sudoGrants\"), detail=\"full\" 取全部";
         var summarySections = new JsonObject();
         if (sections != null)
         {
@@ -457,6 +477,108 @@ public class SnapshotTools
             if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
                 return kv.Key;
         return null;
+    }
+
+    // —— key 指标下钻：section 内按点路径取单个子树（如 userManager.summary / disks.0.usedPercent），输出最小 ——
+
+    private static void BuildKeyView(JsonObject result, JsonNode? sectionNode, string sectionKey, string keyPath)
+    {
+        result["view"] = "key";
+        result["section"] = sectionKey;
+        result["key"] = keyPath;
+
+        var section = sectionNode as JsonObject;
+        var dataNode = section?["data"];
+        if (dataNode is null)
+        {
+            result["error"] = $"维度 '{sectionKey}' 没有 data（status={(string?)section?["status"] ?? "unknown"}）";
+            return;
+        }
+
+        var found = NavigateKey(dataNode, keyPath, out var value, out var failParent, out var failSegment);
+        if (!found)
+        {
+            result["error"] = failParent is not null
+                ? $"路径 '{keyPath}' 不存在：在 '{failSegment}' 处无可匹配键"
+                : $"路径 '{keyPath}' 不存在：'{failSegment}' 处不是对象/数组或下标越界";
+            if (failParent is not null)
+                result["availableKeys"] = ChildKeys(failParent);
+            return;
+        }
+
+        result["value"] = Compact(value, KeyMaxString, KeyMaxArray);
+        result["hint"] = "已按 key 下钻到单个子树；同级其它指标换 key 即可，整维度数据用不带 key 的 section 查询";
+    }
+
+    /// <summary>沿点路径逐段导航：对象段忽略大小写，数字段作为数组下标。</summary>
+    private static bool NavigateKey(JsonNode node, string keyPath,
+        out JsonNode? value, out JsonObject? failParent, out string? failSegment)
+    {
+        value = null;
+        failParent = null;
+        failSegment = null;
+        var current = node;
+        var segments = keyPath.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i];
+            switch (current)
+            {
+                case JsonObject obj:
+                    if (!TryGetPropertyIgnoreCase(obj, segment, out var next))
+                    {
+                        failParent = obj;
+                        failSegment = segment;
+                        return false;
+                    }
+                    if (next is null)
+                    {
+                        // 属性存在但为 JSON null：末段视为命中（value=null），中间段无法继续下钻
+                        if (i == segments.Length - 1)
+                            return true;
+                        failSegment = segment;
+                        return false;
+                    }
+                    current = next;
+                    break;
+                case JsonArray arr when int.TryParse(segment, out var index) && index >= 0 && index < arr.Count:
+                    current = arr[index]!;
+                    break;
+                default:
+                    failSegment = segment;
+                    return false;
+            }
+        }
+        value = current;
+        return true;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonObject obj, string name, out JsonNode? value)
+    {
+        foreach (var kv in obj)
+            if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = kv.Value;
+                return true;
+            }
+        value = null;
+        return false;
+    }
+
+    private static JsonArray ChildKeys(JsonObject obj, int max = 30)
+    {
+        var arr = new JsonArray();
+        var i = 0;
+        foreach (var kv in obj)
+        {
+            if (i++ >= max)
+            {
+                arr.Add($"…（共 {obj.Count} 个键）");
+                break;
+            }
+            arr.Add(kv.Key);
+        }
+        return arr;
     }
 
     private static JsonNode? CompactSection(string key, JsonNode? node, bool full,

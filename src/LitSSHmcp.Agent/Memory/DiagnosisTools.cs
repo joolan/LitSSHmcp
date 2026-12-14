@@ -23,6 +23,8 @@ public static class DiagnosisTools
               "assetIds":{"type":"string","description":"关联资产ID, 逗号分隔; 从资产清单原样复制(ssh:/ds:/app:...), 排障前据此查历史事件"},
               "symptom":{"type":"string","description":"现象/告警/用户描述"},
               "evidence":{"type":"string","description":"证据: 工具/快照ID/日志路径/关键输出"},
+              "evidenceIds":{"type":"string","description":"证据对应的真实工具证据ID(ev_...), 逗号分隔; 必须由本会话工具结果产生, 否则报告拒绝"},
+              "verificationEvidenceIds":{"type":"string","description":"验证对应的真实工具证据ID(ev_...), 逗号分隔; mode=change 强烈要求, 缺失则报告标注未验证"},
               "rootCause":{"type":"string","description":"根因(不确定可写假设)"},
               "actions":{"type":"string","description":"实际执行的关键操作"},
               "verification":{"type":"string","description":"验证方式与结果"},
@@ -48,6 +50,8 @@ public static class DiagnosisTools
                 var assetIds = (ArgumentReader.ReadString(args, "assetIds") ?? string.Empty).Trim();
                 var symptom = (ArgumentReader.ReadString(args, "symptom") ?? string.Empty).Trim();
                 var evidence = (ArgumentReader.ReadString(args, "evidence") ?? string.Empty).Trim();
+                var evidenceIds = SplitIds(ArgumentReader.ReadString(args, "evidenceIds"));
+                var verificationEvidenceIds = SplitIds(ArgumentReader.ReadString(args, "verificationEvidenceIds"));
                 var rootCause = (ArgumentReader.ReadString(args, "rootCause") ?? string.Empty).Trim();
                 var actions = (ArgumentReader.ReadString(args, "actions") ?? string.Empty).Trim();
                 var verification = (ArgumentReader.ReadString(args, "verification") ?? string.Empty).Trim();
@@ -69,8 +73,42 @@ public static class DiagnosisTools
                         return "错误: 变更报告必须填写 rollback（回滚方式）";
                 }
 
+                // 证据硬门：ID 必须来自本会话真实工具结果，且未被后置检查标记为未验证。
+                var ledger = EvidenceLedger.Current;
+                var trustNotes = new List<string>();
+                if (ledger is not null)
+                {
+                    // 模型不必也不应猜 ID：未显式填写时由 harness 自动绑定本会话真实、已验证的工具结果。
+                    if (evidenceIds.Count == 0)
+                        evidenceIds = ledger.VerifiedIds().ToList();
+                    if (verificationEvidenceIds.Count == 0 && mode == "change")
+                        verificationEvidenceIds = ledger.VerifiedIds().TakeLast(3).ToList();
+
+                    var invalidEvidence = ledger.InvalidIds(evidenceIds);
+                    var invalidVerification = ledger.InvalidIds(verificationEvidenceIds);
+                    if (invalidEvidence.Count > 0)
+                        return "错误: evidenceIds 含不存在/失败/未验证的证据 ID: " + string.Join(", ", invalidEvidence);
+                    if (invalidVerification.Count > 0)
+                        return "错误: verificationEvidenceIds 含不存在/失败/未验证的证据 ID: " +
+                               string.Join(", ", invalidVerification);
+                    if (evidenceIds.Count == 0)
+                        trustNotes.Add("证据未绑定工具证据 ID（evidenceIds 为空），结论仅为自述");
+                    if (mode == "change" && verificationEvidenceIds.Count == 0)
+                        trustNotes.Add("验证未绑定工具证据 ID（verificationEvidenceIds 为空），不能视为已验证成功");
+                }
+                else if (evidenceIds.Count > 0 || verificationEvidenceIds.Count > 0)
+                {
+                    return "错误: 当前无会话证据账本，无法校验证据 ID；请在会话运行中调用本工具";
+                }
+                else
+                {
+                    trustNotes.Add("无会话证据账本，本报告未做证据绑定校验");
+                }
+
                 var report = BuildReport(mode, title, symptom, evidence, rootCause, actions,
                     verification, impact, rollback, outcome, confidence);
+                if (trustNotes.Count > 0)
+                    report += "\n\n> " + string.Join("\n> ", trustNotes);
                 if (memory is null)
                     return report;
 
@@ -89,6 +127,12 @@ public static class DiagnosisTools
         // 无记忆/只读模式：只生成报告，不落库，因此标记为只读工具。
         return new LocalAgentTool(function, readOnly: memory is null);
     }
+
+    private static List<string> SplitIds(string? raw) =>
+        (raw ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(id => id.StartsWith("ev_", StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
     private static string BuildReport(string mode, string title, string symptom, string evidence,
         string rootCause, string actions, string verification, string impact, string rollback,

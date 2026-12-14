@@ -21,7 +21,7 @@ public static class LocalToolCatalog
 
     public static readonly IReadOnlySet<string> DiagnoseVisible = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ops_doc_read", "ops_memory_list", "ops_memory_write", "ops_record",
+        "ops_doc_read", "ops_glob", "ops_grep", "ops_memory_list", "ops_memory_write", "ops_record",
         "ops_incident_list", "ops_incident_write", "ops_diagnosis_write", "ops_insight",
         "skill", "spill", "update_plan", "run_subagent", "fleet_query",
         "ai_task_list", "ai_task_runs"
@@ -29,7 +29,8 @@ public static class LocalToolCatalog
 
     public static readonly IReadOnlySet<string> AssetsVisible = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ops_doc_read", "ops_doc_write", "ops_memory_list", "ops_memory_write", "ops_record",
+        "ops_doc_read", "ops_doc_write", "ops_glob", "ops_grep", "ops_edit",
+        "ops_memory_list", "ops_memory_write", "ops_record",
         "ops_incident_list", "ops_incident_write", "ops_diagnosis_write", "ops_insight",
         "skill", "spill", "update_plan", "run_subagent", "fleet_query", "ops_script_register",
         "ai_task_list", "ai_task_runs"
@@ -37,7 +38,7 @@ public static class LocalToolCatalog
 
     public static readonly IReadOnlySet<string> ChatVisible = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ops_doc_read", "skill", "spill", "ops_memory_list", "ops_insight"
+        "ops_doc_read", "ops_glob", "ops_grep", "skill", "spill", "ops_memory_list", "ops_insight"
     };
 
     /// <summary>运维专注 profile：巡检/诊断/变更/多机编排/计划/记忆，不含管理型 UI 工具。</summary>
@@ -45,7 +46,7 @@ public static class LocalToolCatalog
     {
         "skill", "spill", "update_plan", "run_subagent",
         "fleet_query", "fleet_change",
-        "ops_doc_read", "ops_doc_write", "ops_script_register",
+        "ops_doc_read", "ops_doc_write", "ops_glob", "ops_grep", "ops_edit", "ops_script_register",
         "ops_memory_list", "ops_memory_write", "ops_record",
         "ops_diagnosis_write", "ops_insight",
         "local_shell", "local_shell_open", "local_shell_manage", "local_shell_stop"

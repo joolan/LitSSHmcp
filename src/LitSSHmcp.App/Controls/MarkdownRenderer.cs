@@ -22,6 +22,18 @@ public static class MarkdownRenderer
     public static FlowDocument Render(string? markdown, bool selectableCode = true) =>
         new Renderer(selectableCode).Render(markdown);
 
+    /// <summary>
+    /// 把单换行折叠为空格（Markdown 软换行语义），连续空行仍保留为段落分隔。
+    /// 供流式长文本的轻量预览使用：它与 <see cref="Render"/> 的断行行为一致，
+    /// 避免模型逐句换行时在预览阶段先碎成几十行、结束后才合拢。
+    /// </summary>
+    public static string NormalizeSoftBreaks(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        return Regex.Replace(normalized, @"(?<!\n)\n(?!\n)", " ");
+    }
+
     private sealed class Renderer
     {
         private readonly bool _selectableCode;

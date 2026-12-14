@@ -166,25 +166,25 @@ var mcp = builder.Services
     })
     .WithStdioServerTransport();
 
-if (enabledToolGroups.Contains(ToolGroups.Ssh)) mcp = mcp.WithTools<ServerTools>().WithTools<SnapshotTools>().WithTools<SnapshotDiffTools>();
-if (enabledToolGroups.Contains(ToolGroups.Command)) mcp = mcp.WithTools<CommandTools>().WithTools<SudoTools>();
-if (enabledToolGroups.Contains(ToolGroups.FileTransfer)) mcp = mcp.WithTools<FileTransferTools>();
+if (enabledToolGroups.Contains(ToolGroups.Ssh)) mcp = mcp.WithTools<ServerTools>(McpJsonOptions.Relaxed).WithTools<SnapshotTools>(McpJsonOptions.Relaxed).WithTools<SnapshotDiffTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Command)) mcp = mcp.WithTools<CommandTools>(McpJsonOptions.Relaxed).WithTools<SudoTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.FileTransfer)) mcp = mcp.WithTools<FileTransferTools>(McpJsonOptions.Relaxed);
 // 通用 sql_* 与数据源管理同组；新 SQL 库接入后自动可用，无需按库新增工具。
-if (enabledToolGroups.Contains(ToolGroups.Datasource)) mcp = mcp.WithTools<DatasourceTools>().WithTools<SqlTools>();
-if (enabledToolGroups.Contains(ToolGroups.Mysql)) mcp = mcp.WithTools<MysqlTools>();
-if (enabledToolGroups.Contains(ToolGroups.Postgres)) mcp = mcp.WithTools<PostgresTools>();
-if (enabledToolGroups.Contains(ToolGroups.Redis)) mcp = mcp.WithTools<RedisTools>();
-if (enabledToolGroups.Contains(ToolGroups.Docker)) mcp = mcp.WithTools<DockerTools>();
-if (enabledToolGroups.Contains(ToolGroups.Service)) mcp = mcp.WithTools<ServiceTools>();
-if (enabledToolGroups.Contains(ToolGroups.Log)) mcp = mcp.WithTools<LogTools>();
-if (enabledToolGroups.Contains(ToolGroups.Java)) mcp = mcp.WithTools<JavaTools>();
-        if (enabledToolGroups.Contains(ToolGroups.Topology)) mcp = mcp.WithTools<TopologyTools>().WithTools<GraphTools>();
-if (enabledToolGroups.Contains(ToolGroups.App)) mcp = mcp.WithTools<AppTools>();
-if (enabledToolGroups.Contains(ToolGroups.Jobs)) mcp = mcp.WithTools<JobTools>();
-if (enabledToolGroups.Contains(ToolGroups.Guide)) mcp = mcp.WithTools<UsageGuideTools>().WithTools<HealthTools>();
+if (enabledToolGroups.Contains(ToolGroups.Datasource)) mcp = mcp.WithTools<DatasourceTools>(McpJsonOptions.Relaxed).WithTools<SqlTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Mysql)) mcp = mcp.WithTools<MysqlTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Postgres)) mcp = mcp.WithTools<PostgresTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Redis)) mcp = mcp.WithTools<RedisTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Docker)) mcp = mcp.WithTools<DockerTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Service)) mcp = mcp.WithTools<ServiceTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Log)) mcp = mcp.WithTools<LogTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Java)) mcp = mcp.WithTools<JavaTools>(McpJsonOptions.Relaxed);
+        if (enabledToolGroups.Contains(ToolGroups.Topology)) mcp = mcp.WithTools<TopologyTools>(McpJsonOptions.Relaxed).WithTools<GraphTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.App)) mcp = mcp.WithTools<AppTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Jobs)) mcp = mcp.WithTools<JobTools>(McpJsonOptions.Relaxed);
+if (enabledToolGroups.Contains(ToolGroups.Guide)) mcp = mcp.WithTools<UsageGuideTools>(McpJsonOptions.Relaxed).WithTools<HealthTools>(McpJsonOptions.Relaxed);
 // 内部工具：审批轮次边界。仅 LitSSH 宿主注入 LITSSH_INTERNAL_TOOLS=1 时注册，外部 MCP 客户端不可见。
 if (HostEnv.InternalToolsEnabled)
-    mcp = mcp.WithTools<ApprovalRoundTools>();
+    mcp = mcp.WithTools<ApprovalRoundTools>(McpJsonOptions.Relaxed);
 
 // MCP 资源：只读数据（供客户端“浏览/挂载”为上下文），按启用分组裁剪，与工具/说明保持一致。
 if (enabledToolGroups.Contains(ToolGroups.Ssh)) mcp = mcp.WithResources<SshResources>().WithResources<SnapshotResources>();

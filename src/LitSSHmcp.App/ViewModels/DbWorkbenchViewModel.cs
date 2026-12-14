@@ -55,6 +55,14 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     private bool _isSnippetPanelOpen;
     private int _selectedRedisDb;
     private string? _pendingSelectId;
+
+    /// <summary>
+    /// 库列表加载世代：切换数据源或重新加载时自增，旧世代的异步结果一律丢弃。
+    /// 配置服务带内存缓存时 LoadAsync 可能同步完成并先选中列表第一个数据源、启动一次
+    /// ListDatabasesAsync；随后 RequestSelect 切到双击的数据源又启动一次。没有世代保护时，
+    /// 先启动的（如 MySQL）晚返回会把它的库名写进新数据源的库下拉 / 生效连接串。
+    /// </summary>
+    private int _databaseLoadGeneration;
     private readonly WorkbenchObjectBrowser _objects;
     private string _planText = string.Empty;
     private ResultSetRef? _selectedResultTab;
@@ -64,7 +72,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
     private int _tabSeq;
 
     public DbWorkbenchViewModel(IConfigService? configService = null, IUserDialogService? dialogs = null,
-        IAppServices? services = null)
+        IAppServices? services = null, string? initialDatasourceId = null)
     {
         _configService = configService ?? services?.Config ?? AppServiceFactory.CreateConfigService();
         _dialogs = dialogs ?? new UserDialogService();
@@ -142,6 +150,9 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
         _selectedTab = Tabs[0];
         _selectedTab.IsSelected = true;
 
+        // 双击数据源打开时先记住目标 id：LoadAsync 会直接定位到它，避免先选中列表
+        // 第一个数据源（发起一次多余连接）再 RequestSelect 切换，从根上消除串库竞态。
+        _pendingSelectId = initialDatasourceId;
         _ = LoadAsync();
     }
 
@@ -293,6 +304,11 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             if (switched && value is not null)
             {
                 _preferredDatabase = null;
+                // 真正切换数据源：立刻作废在途的库列表/对象树加载，并清掉上一个数据源的库名，
+                // 避免旧结果或残留库名与新数据源拼成错误连接（如 sqlserver + Database=mysql）。
+                _databaseLoadGeneration++;
+                _selectedDatabase = null;
+                OnPropertyChanged(nameof(SelectedDatabase));
                 _selectedRedisDb = ParseRedisDb(value.DefaultDatabase);
                 OnPropertyChanged(nameof(SelectedRedisDb));
             }
@@ -590,103 +606,7 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
             ? $"第 {_pageIndex + 1} 页 · 共 {total} 行"
             : $"第 {_pageIndex + 1} 页";
 
-    // ---------- 数据加载 ----------
-
-    private async Task LoadAsync()
-    {
-        try
-        {
-            _config = await _configService.LoadConfigAsync();
-            History.Clear();
-            foreach (var h in WorkbenchHistoryStore.Load())
-                History.Add(h);
-
-            // 刷新：先记住当前选择（Datasources.Clear() 会让顶部下拉把 SelectedItem 置空回写，
-            // 必须在 Clear 之前取，且用 _lastDatasourceId 兜住这个瞬时 null）
-            var keepId = SelectedDatasource?.Id ?? _lastDatasourceId ?? _pendingSelectId;
-            var keepDb = SelectedDatabase;
-
-            Datasources.Clear();
-            foreach (var ds in _config.DataSources)
-            {
-                if (ds.Type.Equals("mysql", StringComparison.OrdinalIgnoreCase) ||
-                    ds.Type.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
-                    ds.Type.Equals("redis", StringComparison.OrdinalIgnoreCase) ||
-                    ds.Type.Equals("sqlite", StringComparison.OrdinalIgnoreCase) ||
-                    ds.Type.Equals("sqlserver", StringComparison.OrdinalIgnoreCase))
-                    Datasources.Add(ds);
-            }
-
-            // 同一数据源刷新（按 Id 匹配新实例）时恢复库选择；首次打开/请求打开才用 _pendingSelectId / 第一个
-            var initial = keepId is null
-                ? Datasources.FirstOrDefault()
-                : Datasources.FirstOrDefault(d => d.Id == keepId) ?? Datasources.FirstOrDefault();
-            if (initial is not null && string.Equals(initial.Id, keepId, StringComparison.Ordinal))
-                _preferredDatabase = keepDb;   // LoadDatabasesAsync 完成后优先恢复它
-            _pendingSelectId = null;
-            var sameInstance = ReferenceEquals(SelectedDatasource, initial);
-            SelectedDatasource = initial;
-            if (sameInstance && initial is not null)
-            {
-                // 配置缓存返回同一实例时 setter 不会触发（Set 判等失败），手动补一次刷新
-                if (IsRedisDb) _ = _redis.ScanKeysAsync();
-                else _ = LoadDatabasesAsync();
-            }
-
-            StatusMessage = Datasources.Count == 0
-                ? "没有可用的 MySQL / PostgreSQL 数据源，请先在数据源管理中添加。"
-                : $"已加载 {Datasources.Count} 个数据源（只读工作台）";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = "加载失败: " + ex.Message;
-        }
-    }
-
-    /// <summary>请求打开时定位到指定数据源（先记住 id，待数据源列表加载完成后应用）。</summary>
-    public void RequestSelect(string datasourceId)
-    {
-        var match = Datasources.FirstOrDefault(d => d.Id == datasourceId);
-        if (match is not null)
-            SelectedDatasource = match;
-        else
-            _pendingSelectId = datasourceId;
-    }
-
-    private async Task LoadDatabasesAsync()
-    {
-        var ds = SelectedDatasource;
-        if (ds is null) return;
-        var explorer = _registry.Get(ds.Type) as IDatabaseExplorer;
-        if (explorer is null) { StatusMessage = $"{ds.Type} 不支持对象浏览"; return; }
-
-        Busy = true;
-        StatusMessage = "读取数据库列表…";
-        try
-        {
-            var dbs = await explorer.ListDatabasesAsync(ds);
-            Databases.Clear();
-            foreach (var db in dbs)
-                Databases.Add(db);
-
-            // 优先恢复刷新前选中的库（Databases.Clear() 会把下拉 SelectedItem 置空），
-            // 其次数据源默认库，最后第一个
-            var preferred = _preferredDatabase;
-            _preferredDatabase = null;
-            if (preferred is not null && dbs.Contains(preferred))
-                SelectedDatabase = preferred;
-            else
-                SelectedDatabase = !string.IsNullOrWhiteSpace(ds.DefaultDatabase) && dbs.Contains(ds.DefaultDatabase!)
-                    ? ds.DefaultDatabase
-                    : Databases.FirstOrDefault();
-            StatusMessage = $"库: {Databases.Count} 个";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = "读取数据库失败: " + ex.Message;
-        }
-        finally { Busy = false; }
-    }
+    // 数据加载（LoadAsync / RequestSelect / LoadDatabasesAsync）见 DbWorkbenchViewModel.DataLoad.cs
 
     /// <summary>对象节点被选中：同步“表/视图”到 SelectedTable（供预览/生成 SQL）。</summary>
     public void OnTreeNodeSelected(DbTreeNode? node)
@@ -1851,8 +1771,8 @@ public sealed partial class DbWorkbenchViewModel : INotifyPropertyChanged, IWork
 
     IDatasourceDriverRegistry IWorkbenchObjectBrowserHost.Registry => _registry;
 
-    DataSourceConfig IWorkbenchObjectBrowserHost.EffectiveForSchema(DataSourceConfig ds) =>
-        Effective(ds, SelectedDatabase);
+    DataSourceConfig IWorkbenchObjectBrowserHost.EffectiveForSchema(DataSourceConfig ds, string? database) =>
+        Effective(ds, database);
 
     /// <summary>子状态属性名与 VM 对 XAML 暴露的属性名不同时做映射，其余原样转发。</summary>
     private static string? MapRedisProperty(string? name) => name switch

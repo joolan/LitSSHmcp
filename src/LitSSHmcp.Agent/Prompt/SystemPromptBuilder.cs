@@ -27,7 +27,8 @@ public static class SystemPromptBuilder
         string? sessionWorkspaceDir = null, string? sharedWorkspaceDir = null,
         bool workLog = false, string? workLogDir = null, string? workLogPath = null, string? workLogRoot = null,
         bool fleetTools = false, bool fleetChangeTools = false, string? profileName = null, bool diagnosisTools = false,
-        bool insightTools = false, IReadOnlyCollection<string>? availableToolNames = null)
+        bool insightTools = false, IReadOnlyCollection<string>? availableToolNames = null,
+        bool toolCatalogTools = false)
     {
         return PromptComposer.Compose(new SystemPromptContext
         {
@@ -60,16 +61,18 @@ public static class SystemPromptBuilder
             ProfileName = profileName,
             DiagnosisTools = diagnosisTools,
             InsightTools = insightTools,
-            AvailableToolNames = availableToolNames
+            AvailableToolNames = availableToolNames,
+            ToolCatalogTools = toolCatalogTools
         });
     }
 
     /// <summary>外部 MCP / 内置 MCP 启停状态段（含第三方工具的安全边界说明）。</summary>
-    /// <summary>短工具路由表：10~15 行，降低模型在 35+ 工具间的选择成本；完整路由仍用 mcp_usage_guide。</summary>
+    /// <summary>短工具路由表：10~15 行，降低模型在 35+ 工具间的选择成本；完整目录用会话级 tool_catalog。</summary>
     /// <param name="availableToolNames">会话实际可用的 MCP 工具名（已按 profile 裁剪）；null 表示不过滤。
     /// 只读 profile 下按名过滤，避免系统提示教模型调用已裁剪的写工具 → “未知工具”失败白耗熔断配额。</param>
     internal static void AppendToolRouting(StringBuilder sb, IReadOnlyCollection<string>? availableGroups,
-        bool subAgent, bool fleetTools, bool fleetChangeTools, IReadOnlyCollection<string>? availableToolNames = null)
+        bool subAgent, bool fleetTools, bool fleetChangeTools, IReadOnlyCollection<string>? availableToolNames = null,
+        bool toolCatalogTools = false)
     {
         var lines = ToolRoutingCatalog.ForGroups(availableGroups)
             .Select(route => FormatRoute(route, availableToolNames))
@@ -94,6 +97,8 @@ public static class SystemPromptBuilder
             lines.Add("- 多台服务器做同一只读查询：fleet_query 一次并发扇出；不要逐台重复调用。");
         if (fleetChangeTools)
             lines.Add("- 多台写操作：必须走 fleet_change 的 plan → dry_run → canary → apply → rollback。");
+        if (toolCatalogTools)
+            lines.Insert(0, "- 不确定用哪个工具 → 先调 tool_catalog（默认 detail=catalog 只列本会话真实可用的 MCP/本地工具）；需要完整参数时调 tool_catalog(detail=\"schema\", name=工具名)。只调用目录里列出的工具。");
 
         if (lines.Count == 0)
             return;

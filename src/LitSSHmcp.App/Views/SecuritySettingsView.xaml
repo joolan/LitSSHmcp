@@ -86,13 +86,9 @@
                 </TextBlock>
 
                 <TextBlock Text="Web 会话工作区根 (web.jobsRoot)" FontWeight="Bold" Margin="0,4,0,4"
-                           ToolTip="Web 助手会话目录的固定根：其下为 &lt;用户Id&gt;\s&lt;会话Id&gt;。留空=默认 %APPDATA%\LitSSH\jobs；仅接受绝对路径（非法值回退默认）；改动需重启 Web 生效。"/>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                    <TextBox Text="{Binding WebJobsRoot, UpdateSourceTrigger=PropertyChanged}" Width="420"
-                             ToolTip="例如 D:\LitSSH-jobs；留空使用默认目录"/>
-                    <Button Content="恢复默认" Margin="6,0,0,0" Padding="10,3" Click="OnResetWebJobsRoot"
-                            ToolTip="清空为默认 %APPDATA%\LitSSH\jobs（保存后重启 Web 生效）"/>
-                </StackPanel>
+                           ToolTip="只读展示实际生效的固定根：其下为 &lt;用户Id&gt;\s&lt;会话Id&gt;。通常为 &lt;数据目录&gt;\jobs（默认 %APPDATA%\LitSSH\jobs）；如需整体迁移，请到「设置 → 存储维护 → 存储统计」修改数据目录。改动需重启 Web 生效。"/>
+                <TextBox Text="{Binding WebJobsRoot, Mode=OneWay}" Width="420" IsReadOnly="True" Margin="0,0,0,8"
+                         ToolTip="只读：跟随数据目录下 jobs（若 config.json 仍保留旧 web.jobsRoot 覆盖值则显示该值）。"/>
 
                 <Separator Margin="0,4,0,8"/>
 

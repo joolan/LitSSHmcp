@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using LitSSHmcp.Core.Models;
 using LitSSHmcp.Core.Services.Security;
 using LitSSHmcp.Core.Services.Storage;
@@ -328,6 +331,159 @@ public class AuditChainTests : IDisposable
         Assert.False(result.Ok);
         Assert.True(result.MissingKey);
         Assert.Contains("无法校验", result.Message);
+    }
+
+    [Fact]
+    public async Task Old_client_legacy_payload_is_warned_not_reported_as_tamper()
+    {
+        // 模拟：App 已升级，第三方 AI 客户端仍调用旧版 MCP（旧版 payload 只有前 14 个字段、不哈希 UserId）。
+        var service = NewService();
+        await service.InitializeAsync();
+        await service.LogCommandAsync(Command("new-1"));
+        await service.LogCommandAsync(Command("new-2"));
+
+        var oldRowId = await InsertLegacyRowAsync(hashWithHmac: true);
+        Assert.Equal(3, oldRowId);
+
+        // 旧库 v6（链无 Algorithm 值）→ 新版本初始化回填算法时应能识别旧格式的 HMAC 记录。
+        await using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            await conn.OpenAsync();
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version = 6;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var verifier = NewService();
+        await verifier.InitializeAsync();
+        Assert.Equal("hmac-sha256", await ReadAlgorithmAsync(3));
+
+        var ok = await verifier.VerifyChainAsync();
+        Assert.True(ok.Ok, ok.Message);
+        Assert.Equal(3, ok.Checked);
+        Assert.Equal(1, ok.LegacyFormatRows);
+        Assert.Equal(3, ok.LegacyFormatFirstSeq);
+        Assert.Equal(3, ok.LegacyFormatLastSeq);
+        Assert.Equal(0, ok.WeakUnkeyed);
+        Assert.Contains("旧版客户端", ok.Message);
+        Assert.Contains("不再增加", ok.Message);
+        Assert.DoesNotContain("即可消除", ok.Message);
+
+        // 旧格式记录内容被改仍必须检出，不能因兼容旧格式而放过。
+        await using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            await conn.OpenAsync();
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE AuditLogs SET Command = 'tampered' WHERE Id = 3;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var tampered = await verifier.VerifyChainAsync();
+        Assert.False(tampered.Ok);
+        Assert.Equal(3, tampered.FirstBadSeq);
+
+        // 还原命令、改为篡改旧格式当时未覆盖的尾部列（UserId）：不允许借“旧格式兼容”绕过。
+        await using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
+        {
+            await conn.OpenAsync();
+            var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE AuditLogs SET Command = 'old-mcp-command', UserId = 'forged' WHERE Id = 3;";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var forged = await verifier.VerifyChainAsync();
+        Assert.False(forged.Ok);
+        Assert.Equal(3, forged.FirstBadSeq);
+    }
+
+    [Fact]
+    public async Task Old_client_legacy_unkeyed_payload_is_warned_weak_not_tamper()
+    {
+        var service = NewService();
+        await service.InitializeAsync();
+        await service.LogCommandAsync(Command("new-1"));
+
+        // 旧版未加载密钥的实例写入：旧 payload 前缀 + 无密钥 SHA-256 + Algorithm 为空。
+        await InsertLegacyRowAsync(hashWithHmac: false);
+
+        var verifier = NewService();
+        var verify = await verifier.VerifyChainAsync();
+        Assert.True(verify.Ok, verify.Message);
+        Assert.Equal(2, verify.Checked);
+        Assert.Equal(1, verify.LegacyFormatRows);
+        Assert.Equal(1, verify.WeakUnkeyed);
+        Assert.Equal(2, verify.LegacyFormatFirstSeq);
+        Assert.Equal(2, verify.LegacyFormatLastSeq);
+    }
+
+    /// <summary>模拟旧版客户端（v5 及更早）写入一条旧 payload 格式（前 14 字段，不含 UserId）的审计记录与链环。</summary>
+    private async Task<long> InsertLegacyRowAsync(bool hashWithHmac)
+    {
+        await using var conn = new SqliteConnection($"Data Source={_dbPath}");
+        await conn.OpenAsync();
+
+        string prev;
+        await using (var readPrev = conn.CreateCommand())
+        {
+            readPrev.CommandText = "SELECT RecordHash FROM AuditChain ORDER BY Seq DESC LIMIT 1";
+            prev = (await readPrev.ExecuteScalarAsync()) as string ?? new string('0', 64);
+        }
+
+        var timestamp = DateTime.UtcNow.ToString("O");
+        await using var insert = conn.CreateCommand();
+        insert.CommandText = @"
+INSERT INTO AuditLogs (ServerId, ServerName, Command, Result, Status, Timestamp, ExitCode, IsFileTransfer, FilePath, FileSize, SessionId, Tool, Category, Decision)
+VALUES ('s1', 'server-old', 'old-mcp-command', NULL, 'Executed', @ts, NULL, 0, NULL, NULL, 'sess-old', 'ssh_execute_command', 'Exec', NULL);
+SELECT last_insert_rowid();";
+        insert.Parameters.AddWithValue("@ts", timestamp);
+        var id = (long)(await insert.ExecuteScalarAsync())!;
+
+        // 按旧版 payload 字段集从库里读回复算哈希，等价于旧客户端当时写入的 RecordHash。
+        var fields = new List<string?>();
+        await using (var read = conn.CreateCommand())
+        {
+            read.CommandText = "SELECT ServerId, ServerName, Command, Result, Status, Timestamp, ExitCode, IsFileTransfer, FilePath, FileSize, SessionId, Tool, Category, Decision FROM AuditLogs WHERE Id = @Id";
+            read.Parameters.AddWithValue("@Id", id);
+            await using var reader = await read.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            for (var i = 0; i < 14; i++)
+                fields.Add(reader.IsDBNull(i) ? null : Convert.ToString(reader.GetValue(i), CultureInfo.InvariantCulture));
+        }
+
+        var payload = BuildLegacyPayload(fields);
+        var data = Encoding.UTF8.GetBytes($"cmd|{id}|{payload}|{prev}");
+        string hash;
+        if (hashWithHmac)
+        {
+            var protectedKey = await File.ReadAllTextAsync(_dbPath + ".key");
+            var key = Convert.FromBase64String(new DpapiSecretProtector().Unprotect(protectedKey)!);
+            using var hmac = new HMACSHA256(key);
+            hash = Convert.ToHexString(hmac.ComputeHash(data));
+        }
+        else
+        {
+            hash = Convert.ToHexString(SHA256.HashData(data));
+        }
+
+        await using var chain = conn.CreateCommand();
+        chain.CommandText = "INSERT INTO AuditChain (Kind, RowId, RecordHash, PrevHash, CreatedAt) VALUES ('cmd', @Id, @Hash, @Prev, @Now)";
+        chain.Parameters.AddWithValue("@Id", id);
+        chain.Parameters.AddWithValue("@Hash", hash);
+        chain.Parameters.AddWithValue("@Prev", prev);
+        chain.Parameters.AddWithValue("@Now", DateTime.UtcNow.ToString("O"));
+        await chain.ExecuteNonQueryAsync();
+        return id;
+    }
+
+    private static string BuildLegacyPayload(IReadOnlyList<string?> fields)
+    {
+        var sb = new StringBuilder();
+        foreach (var field in fields)
+        {
+            var text = field ?? string.Empty;
+            sb.Append(text.Length).Append(':').Append(text).Append('|');
+        }
+        return sb.ToString();
     }
 
     private static void NullSigningKey(AuditLogService service)

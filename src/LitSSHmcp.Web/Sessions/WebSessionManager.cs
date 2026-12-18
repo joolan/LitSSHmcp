@@ -72,7 +72,7 @@ public sealed class WebSessionManager : IAsyncDisposable
     }
 
     /// <summary>Web 会话目录固定根默认值：&lt;data&gt;/jobs（评估报告 §8.3）。</summary>
-    public static string DefaultWebJobsRoot => Path.Combine(ConfigPaths.AppDataDir, WorkspaceLayout.JobsDirName);
+    public static string DefaultWebJobsRoot => ConfigPaths.JobsDir;
 
     private static string _webJobsRoot = DefaultWebJobsRoot;
 

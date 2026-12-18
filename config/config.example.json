@@ -251,7 +251,7 @@
     ],
     "systemPrompt": "",
     "skillsDir": "",
-    "workspaceDir": "C:\\Users\\<你>\\Documents\\LitSSH",
+    "workspaceDir": "",
     "contextLimit": 120,
     "contextTokenLimit": 96000,
     "autoSummarize": true,
@@ -287,6 +287,13 @@
     "retentionMaxSessions": 50,
     "retentionMaxMessages": 2000,
     "retentionDays": 90,
+    "workLog": {
+      "enabled": true,
+      "dir": "",
+      "includeFailures": true,
+      "includeReadOnly": false,
+      "terminalChangeNotes": true
+    },
     "memory": {
       "enabled": false,
       "endpoint": "https://api.openai.com/v1",

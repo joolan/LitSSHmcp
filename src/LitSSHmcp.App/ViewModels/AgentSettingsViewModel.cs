@@ -724,8 +724,9 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
             SelectedMcpServer = McpServers.FirstOrDefault();
 
             SystemPrompt = agent.SystemPrompt;
-            SkillsDir = agent.SkillsDir;
-            WorkspaceDir = agent.WorkspaceDir;
+            // 目录设置只读展示：优先旧配置显式值（如暂不迁移的旧工作区），否则跟随数据目录默认布局。
+            SkillsDir = ConfigPaths.EffectiveSkillsDir(agent.SkillsDir);
+            WorkspaceDir = ConfigPaths.EffectiveWorkspaceDir(agent.WorkspaceDir);
             McpServerPath = agent.McpServerPath;
         ContextLimit = agent.ContextLimit.ToString();
         ContextTokenLimit = agent.ContextTokenLimit.ToString();
@@ -734,14 +735,14 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
             ToolResultMaxChars = agent.ToolResultMaxChars.ToString();
             CompactToolDescriptions = agent.CompactToolDescriptions;
             SpillLargeToolResults = agent.SpillLargeToolResults;
-            SpillDir = agent.SpillDir;
+            SpillDir = ConfigPaths.EffectiveSpillsDir(agent.SpillDir);
             SpillRetentionDays = agent.SpillRetentionDays.ToString();
             EnableSubAgent = agent.EnableSubAgent;
             SubAgentMaxIterations = agent.SubAgentMaxIterations.ToString();
             SubAgentTimeoutSeconds = agent.SubAgentTimeoutSeconds.ToString();
             SubAgentSummaryMaxChars = agent.SubAgentSummaryMaxChars.ToString();
             WorkLogEnabled = agent.WorkLog?.Enabled ?? true;
-            WorkLogDir = agent.WorkLog?.Dir ?? string.Empty;
+            WorkLogDir = ConfigPaths.EffectiveWorkLogDir(agent.WorkLog?.Dir, agent.WorkspaceDir);
             WorkLogIncludeFailures = agent.WorkLog?.IncludeFailures ?? true;
             WorkLogIncludeReadOnly = agent.WorkLog?.IncludeReadOnly ?? false;
             ResponseStyle = string.IsNullOrWhiteSpace(agent.ResponseStyle) ? "concise" : agent.ResponseStyle;
@@ -837,8 +838,8 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
             config.Agent.ActiveAgentId = activeAgent?.Id ?? string.Empty;
             config.Agent.McpServers = AgentMcpServerConfig.Normalize(McpServers.Select(m => m.ToModel()).ToArray());
             config.Agent.SystemPrompt = SystemPrompt ?? string.Empty;
-            config.Agent.SkillsDir = SkillsDir ?? string.Empty;
-            config.Agent.WorkspaceDir = WorkspaceDir ?? string.Empty;
+            // 5 个目录覆盖字段（skillsDir/workspaceDir/spillDir/workLog.dir/web.jobsRoot）在设置页已改为只读，
+            // 不在此写入：保持 config.json 原值（通常为空跟随数据目录；暂不迁移场景保留指向旧工作区的覆盖值）。
             config.Agent.McpServerPath = McpServerPath ?? string.Empty;
         config.Agent.ContextLimit = (int)Math.Max(0, ParseLong(ContextLimit, 40));
         config.Agent.ContextTokenLimit = (int)Math.Max(0, ParseLong(ContextTokenLimit, 96000));
@@ -847,7 +848,6 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
             config.Agent.ToolResultMaxChars = (int)Math.Max(0, ParseLong(ToolResultMaxChars, 4000));
             config.Agent.CompactToolDescriptions = CompactToolDescriptions;
             config.Agent.SpillLargeToolResults = SpillLargeToolResults;
-            config.Agent.SpillDir = SpillDir ?? string.Empty;
             config.Agent.SpillRetentionDays = (int)Math.Max(0, ParseLong(SpillRetentionDays, 7));
             config.Agent.EnableSubAgent = EnableSubAgent;
             config.Agent.SubAgentMaxIterations = (int)Math.Clamp(ParseLong(SubAgentMaxIterations, 8), 0, 20);
@@ -855,7 +855,6 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
             config.Agent.SubAgentSummaryMaxChars = (int)Math.Clamp(ParseLong(SubAgentSummaryMaxChars, 2000), 0, 8000);
             config.Agent.WorkLog ??= new AgentWorkLogConfig();
             config.Agent.WorkLog.Enabled = WorkLogEnabled;
-            config.Agent.WorkLog.Dir = WorkLogDir ?? string.Empty;
             config.Agent.WorkLog.IncludeFailures = WorkLogIncludeFailures;
             config.Agent.WorkLog.IncludeReadOnly = WorkLogIncludeReadOnly;
             config.Agent.ResponseStyle = string.IsNullOrWhiteSpace(ResponseStyle) ? "concise" : ResponseStyle;

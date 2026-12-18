@@ -110,30 +110,57 @@ public class RemoteFileBrowserInitRetryTests
             Username = "sftpuser"
         };
         var ssh = new FlakySshService { SftpHome = home };
-        return (new RemoteFileBrowserViewModel(server, ssh), ssh);
+        // 重试间隔给 0：测试不等待真实退避时间，但仍执行重试逻辑。
+        var vm = new RemoteFileBrowserViewModel(server, ssh, initRetryDelaysMs: new[] { 0, 0, 0 });
+        return (vm, ssh);
     }
 
     [Fact]
-    public async Task Initialize_first_list_failure_is_retried_on_next_call()
+    public async Task Initialize_first_list_failure_is_auto_retried_within_one_call()
     {
         var (vm, ssh) = Build();
         ssh.FailFirstNListCalls = 1;
 
-        await vm.InitializeAsync();
-        // 首次失败：路径回退到初值 "."、列表为空，且不算初始化完成
-        Assert.Equal(".", vm.CurrentPath);
-        Assert.Empty(vm.Items);
-        Assert.Equal(1, ssh.ListCalls);
-
-        // 面板重新显示 / 再次触发初始化：应重试并成功
+        // 一次初始化调用内部自动重试：启动瞬间列目录失败不应让用户看到 "." + 空列表。
         await vm.InitializeAsync();
         Assert.Equal("/srv/app", vm.CurrentPath);
         Assert.Equal(2, vm.Items.Count);
         Assert.Equal(2, ssh.ListCalls);
 
-        // 成功后幂等：第三次不再发起列目录
+        // 成功后幂等：后续触发不再发起列目录
         await vm.InitializeAsync();
         Assert.Equal(2, ssh.ListCalls);
+    }
+
+    [Fact]
+    public async Task Initialize_all_retries_failed_keeps_retry_opportunity()
+    {
+        var (vm, ssh) = Build();
+        ssh.FailFirstNListCalls = int.MaxValue;
+
+        // 首次 + 3 次重试用尽：仍未初始化，路径停在 "."、列表为空。
+        await vm.InitializeAsync();
+        Assert.Equal(".", vm.CurrentPath);
+        Assert.Empty(vm.Items);
+        Assert.Equal(4, ssh.ListCalls);
+
+        // 竞争窗口过去后再次触发（面板重新显示）：应能重试成功。
+        ssh.FailFirstNListCalls = 0;
+        await vm.InitializeAsync();
+        Assert.Equal("/srv/app", vm.CurrentPath);
+        Assert.Equal(2, vm.Items.Count);
+        Assert.Equal(5, ssh.ListCalls);
+    }
+
+    [Fact]
+    public async Task Concurrent_initialize_calls_share_one_attempt()
+    {
+        var (vm, ssh) = Build();
+        ssh.FailFirstNListCalls = int.MaxValue;
+
+        // Loaded / DataContextChanged / 面板显示可能同时到达，不能并发列三次目录。
+        await Task.WhenAll(vm.InitializeAsync(), vm.InitializeAsync(), vm.InitializeAsync());
+        Assert.Equal(4, ssh.ListCalls);
     }
 
     [Fact]

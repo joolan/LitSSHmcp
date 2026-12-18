@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -111,16 +112,9 @@ public sealed class PerformanceDiagnosticsViewModel : INotifyPropertyChanged, ID
 
         try
         {
-            // 只保留最近 400 行，避免日志增长后诊断页本身变慢。
-            var tail = new Queue<string>(400);
-            foreach (var line in File.ReadLines(path))
-            {
-                tail.Enqueue(line);
-                if (tail.Count > 400)
-                    tail.Dequeue();
-            }
-
-            var lines = tail.ToArray();
+            // 只读文件尾部（最多 128KB）：日志可能上万行，整文件逐行读取会在每 2 秒刷新时
+            // 产生大量字符串分配，反而让诊断页自身卡顿/推高 GC。
+            var lines = ReadTailLines(path, 400);
             RecentLog = string.Join(Environment.NewLine, lines.TakeLast(60));
 
             var startup = ComputeStartup(lines);
@@ -144,6 +138,26 @@ public sealed class PerformanceDiagnosticsViewModel : INotifyPropertyChanged, ID
             LogStatus = "读取性能日志失败：" + ex.Message;
             RecentLog = string.Empty;
         }
+    }
+
+    /// <summary>从文件尾部读取最多 <paramref name="maxLines"/> 行（最多回读 128KB），避免整文件加载。</summary>
+    private static string[] ReadTailLines(string path, int maxLines)
+    {
+        const int maxBytes = 128 * 1024;
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        var start = Math.Max(0, stream.Length - maxBytes);
+        stream.Seek(start, SeekOrigin.Begin);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var text = reader.ReadToEnd();
+        var raw = text.Split('\n');
+        var first = start > 0 && raw.Length > 0 ? 1 : 0;   // 从中间开始读：丢掉首行残片
+        if (raw.Length - first > maxLines)
+            first = raw.Length - maxLines;
+        var result = new List<string>(Math.Max(0, raw.Length - first));
+        for (var i = first; i < raw.Length; i++)
+            result.Add(raw[i].TrimEnd('\r'));
+        return result.ToArray();
     }
 
     private static double? ComputeStartup(string[] lines)

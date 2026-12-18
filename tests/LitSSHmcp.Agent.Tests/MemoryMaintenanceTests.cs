@@ -166,6 +166,28 @@ public class MemoryMaintenanceTests : IDisposable
         Assert.True(after.Corrected);
     }
 
+    [Fact]
+    public async Task Distiller_batches_multiple_incidents_and_counts_skips()
+    {
+        var store = new AgentMemoryStore(_dbPath);
+        await store.InitializeAsync();
+        await store.AddIncidentAsync("A", "现象A", "ssh:s1", "根因A", "处置A", "结果A", "ev", 0.8, "resolved", "s1");
+        await store.AddIncidentAsync("B", "现象B", "ssh:s2", "根因B", "处置B", "结果B", "ev", 0.7, "resolved", "s2");
+        // 只有标题、无现象/根因/处置/结果的事件生不成草稿，计入 Skipped
+        await store.AddIncidentAsync("C", "", "", "", "", "", "", 0.5, "resolved", "s3");
+
+        var first = await ExperienceDistiller.RunAsync(store);
+        Assert.Equal(3, first.Scanned);
+        Assert.Equal(2, first.Created);
+        Assert.Equal(1, first.Skipped);
+
+        // 再跑一次：批量 INSERT OR IGNORE 全部命中已有 DedupeKey，不新增也不抛错
+        var second = await ExperienceDistiller.RunAsync(store);
+        Assert.Equal(0, second.Created);
+        Assert.Equal(3, second.Skipped);
+        Assert.Equal(2, (await store.ListDraftsAsync(10)).Count);
+    }
+
     private sealed class ConstEmbedder : IEmbeddingGenerator<string, Embedding<float>>, IDisposable
     {
         public object? GetService(Type serviceType, object? serviceKey = null) => null;

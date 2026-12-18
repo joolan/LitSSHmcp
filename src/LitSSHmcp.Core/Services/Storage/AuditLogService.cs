@@ -639,18 +639,27 @@ public class AuditLogService : IAuditLogService
     public async Task<AuditVerifyResult> VerifyChainAsync(CancellationToken ct = default)
     {
         await EnsureInitializedAsync(ct).ConfigureAwait(false);
-        await _writeGate.WaitAsync(ct);
+        // 与写者/归档清理共用跨进程锁：避免校验中途另一进程执行 PruneHistory/RebuildChain 造成假阳性。
+        var gate = await EnterWriteAsync(ct).ConfigureAwait(false);
         try
         {
             await using var connection = new SqliteConnection(ConnectionString);
             await connection.OpenAsync(ct);
+            await SetBusyTimeoutAsync(connection);
+
+            // 单事务内读取链与 payload，保证整次校验看到同一快照。
+            using var tx = connection.BeginTransaction();
 
             var cmd = connection.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = "SELECT Seq, Kind, RowId, RecordHash, PrevHash, Algorithm FROM AuditChain ORDER BY Seq";
 
             var prev = Genesis;
             long checkedCount = 0;
             long weakUnkeyed = 0;
+            long legacyRows = 0;
+            long? firstLegacySeq = null;
+            long? lastLegacySeq = null;
 
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
@@ -663,75 +672,39 @@ public class AuditLogService : IAuditLogService
                 var algorithm = reader.IsDBNull(5) ? null : reader.GetString(5);
 
                 if (!string.Equals(prevHash, prev, StringComparison.Ordinal))
-                    return Bad(seq, checkedCount, "PrevHash 链接不连续（审计记录被删除或插入）", weakUnkeyed);
+                    return Bad(seq, checkedCount, "PrevHash 链接不连续（审计记录被删除或插入）",
+                        weakUnkeyed, legacyRows, firstLegacySeq, lastLegacySeq: lastLegacySeq);
 
-                var payload = kind == "cmd"
-                    ? await ReadCommandPayloadAsync(connection, null, rowId)
-                    : await ReadSqlPayloadAsync(connection, null, rowId);
+                var fields = kind == "cmd"
+                    ? await ReadCommandFieldsAsync(connection, tx, rowId)
+                    : await ReadSqlFieldsAsync(connection, tx, rowId);
+                if (fields is null)
+                    return Bad(seq, checkedCount, "链引用的审计记录缺失",
+                        weakUnkeyed, legacyRows, firstLegacySeq, lastLegacySeq: lastLegacySeq);
 
-                if (payload is null)
-                    return Bad(seq, checkedCount, "链引用的审计记录缺失", weakUnkeyed);
+                var check = CheckRecordHash(kind, rowId, fields,
+                    kind == "cmd" ? CommandPayloadMinFields : SqlPayloadMinFields,
+                    algorithm, prev, hash);
 
-                string? expected;
-                if (string.Equals(algorithm, AlgorithmSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    expected = ComputePlainHash(kind, rowId, payload, prev);
+                if (check.UnknownAlgorithm)
+                    return Bad(seq, checkedCount, $"未知的签名算法：{algorithm}",
+                        weakUnkeyed, legacyRows, firstLegacySeq, lastLegacySeq: lastLegacySeq);
+                if (check.MissingKey)
+                    return Bad(seq, checkedCount,
+                        "缺少签名密钥 audit.db.key，无法校验该记录（不能据此判定被篡改）",
+                        weakUnkeyed, legacyRows, firstLegacySeq, missingKey: true, lastLegacySeq: lastLegacySeq);
+                if (!check.Matched)
+                    return Bad(seq, checkedCount, "记录哈希不匹配（审计记录被篡改）",
+                        weakUnkeyed, legacyRows, firstLegacySeq, lastLegacySeq: lastLegacySeq);
+
+                if (check.WeakUnkeyed)
                     weakUnkeyed++;
-                }
-                else if (string.Equals(algorithm, AlgorithmHmac, StringComparison.OrdinalIgnoreCase))
+                if (check.LegacyFormat)
                 {
-                    if (_signingKey is not { Length: > 0 })
-                        return Bad(seq, checkedCount, "缺少签名密钥 audit.db.key，无法校验 HMAC 记录（不能据此判定被篡改）", weakUnkeyed, missingKey: true);
-                    expected = ComputeHmacHash(kind, rowId, payload, prev);
+                    legacyRows++;
+                    firstLegacySeq ??= seq;
+                    lastLegacySeq = seq;
                 }
-                else if (string.IsNullOrEmpty(algorithm))
-                {
-                    // v6 及更早的链没有 Algorithm 列：先按 HMAC 验，失败再按纯 SHA-256 验。
-                    // 后者说明是历史弱签名，内容未改但强度降级，单列警告而不是报“被篡改”。
-                    if (_signingKey is { Length: > 0 })
-                    {
-                        var hmac = ComputeHmacHash(kind, rowId, payload, prev);
-                        if (string.Equals(hmac, hash, StringComparison.OrdinalIgnoreCase))
-                        {
-                            expected = hmac;
-                        }
-                        else
-                        {
-                            var plain = ComputePlainHash(kind, rowId, payload, prev);
-                            if (string.Equals(plain, hash, StringComparison.OrdinalIgnoreCase))
-                            {
-                                expected = plain;
-                                weakUnkeyed++;
-                            }
-                            else
-                            {
-                                expected = hmac;   // 内容不匹配：按篡改处理
-                            }
-                        }
-                    }
-                    else
-                    {
-                        var plain = ComputePlainHash(kind, rowId, payload, prev);
-                        if (string.Equals(plain, hash, StringComparison.OrdinalIgnoreCase))
-                        {
-                            expected = plain;
-                            weakUnkeyed++;
-                        }
-                        else
-                        {
-                            return Bad(seq, checkedCount,
-                                "缺少签名密钥 audit.db.key，无法校验该记录（不能据此判定被篡改）",
-                                weakUnkeyed, missingKey: true);
-                        }
-                    }
-                }
-                else
-                {
-                    return Bad(seq, checkedCount, $"未知的签名算法：{algorithm}", weakUnkeyed);
-                }
-
-                if (!string.Equals(expected, hash, StringComparison.OrdinalIgnoreCase))
-                    return Bad(seq, checkedCount, "记录哈希不匹配（审计记录被篡改）", weakUnkeyed);
 
                 prev = hash;
                 checkedCount++;
@@ -742,18 +715,110 @@ public class AuditLogService : IAuditLogService
                 : $"校验通过：{checkedCount} 条链记录完整且未被篡改";
             if (weakUnkeyed > 0)
                 message += $"；其中 {weakUnkeyed} 条为历史无密钥 SHA-256 签名（强度降级，建议保留 audit.db.key）";
+            if (legacyRows > 0)
+                message += $"；其中 {legacyRows} 条由旧版客户端按旧字段格式写入（Seq={firstLegacySeq}~{lastLegacySeq}，" +
+                           "属于 App 与 MCP/CLI 版本不一致，内容未被篡改；这是已写入的历史记录，升级或重启不会使其消失，" +
+                           "只要总数继续增长而该条数不再增加，即说明新记录已由新版客户端写入）";
             return new AuditVerifyResult
             {
                 Ok = true,
                 Checked = checkedCount,
                 WeakUnkeyed = weakUnkeyed,
+                LegacyFormatRows = legacyRows,
+                LegacyFormatFirstSeq = firstLegacySeq,
+                LegacyFormatLastSeq = lastLegacySeq,
                 Message = message
             };
         }
         finally
         {
-            _writeGate.Release();
+            ExitWrite(gate);
         }
+    }
+
+    private readonly record struct HashCheck(
+        bool Matched,
+        bool LegacyFormat,
+        bool WeakUnkeyed,
+        bool MissingKey,
+        bool UnknownAlgorithm);
+
+    /// <summary>
+    /// 按记录声明的算法与当前/历史 payload 格式核验哈希。
+    /// 当前版本在尾部追加字段（SessionId/Tool/Category/Decision/UserId）：升级 App 后若第三方 AI 客户端仍在调用
+    /// 旧版 MCP/CLI 写审计，旧进程只哈希它已知的前缀字段；这里从完整字段向最早字段集依次尝试，
+    /// 用同一算法（HMAC 或纯 SHA-256）复算一致则判定为“旧版客户端写入的旧格式”，而不是误报被篡改。
+    /// HMAC 记录没有密钥无法伪造前缀匹配；无密钥 SHA-256 记录本身已计入强度降级警告。
+    /// </summary>
+    private HashCheck CheckRecordHash(string kind, long rowId, object?[] fields, int minFields,
+        string? algorithm, string prev, string storedHash)
+    {
+        bool allowHmac;
+        bool allowPlain;
+        if (string.Equals(algorithm, AlgorithmSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            allowHmac = false;
+            allowPlain = true;
+        }
+        else if (string.Equals(algorithm, AlgorithmHmac, StringComparison.OrdinalIgnoreCase))
+        {
+            if (_signingKey is not { Length: > 0 })
+                return new HashCheck(false, false, false, MissingKey: true, UnknownAlgorithm: false);
+            allowHmac = true;
+            allowPlain = false;
+        }
+        else if (string.IsNullOrEmpty(algorithm))
+        {
+            // v6 及更早的链没有 Algorithm 列：先按 HMAC 验，失败再按纯 SHA-256 验。
+            // 后者说明是历史弱签名，内容未改但强度降级，单列警告而不是报“被篡改”。
+            allowHmac = _signingKey is { Length: > 0 };
+            allowPlain = true;
+        }
+        else
+        {
+            return new HashCheck(false, false, false, MissingKey: false, UnknownAlgorithm: true);
+        }
+
+        for (var count = fields.Length; count >= minFields; count--)
+        {
+            var legacyFormat = count != fields.Length;
+            // 旧客户端不认识的新列保持 NULL/空；若尾部字段被填入内容，不允许再用旧前缀绕过后加列的防篡改保护。
+            if (legacyFormat && !HasOnlyEmptyTrailingFields(fields, count))
+                continue;
+            var payload = BuildPayload(fields, count);
+            if (allowHmac)
+            {
+                var hmac = ComputeHmacHash(kind, rowId, payload, prev);
+                if (string.Equals(hmac, storedHash, StringComparison.OrdinalIgnoreCase))
+                    return new HashCheck(true, legacyFormat, WeakUnkeyed: false, MissingKey: false, UnknownAlgorithm: false);
+            }
+            if (allowPlain)
+            {
+                var plain = ComputePlainHash(kind, rowId, payload, prev);
+                if (string.Equals(plain, storedHash, StringComparison.OrdinalIgnoreCase))
+                    return new HashCheck(true, legacyFormat, WeakUnkeyed: true, MissingKey: false, UnknownAlgorithm: false);
+            }
+        }
+
+        // 无密钥且 Algorithm 为空：链里可能是 HMAC 记录（也不排除旧版弱签名），只能提示缺少密钥，不能判定篡改。
+        if (string.IsNullOrEmpty(algorithm) && _signingKey is not { Length: > 0 })
+            return new HashCheck(false, false, false, MissingKey: true, UnknownAlgorithm: false);
+
+        return new HashCheck(false, false, false, MissingKey: false, UnknownAlgorithm: false);
+    }
+
+    /// <summary>旧格式前缀之后的字段是否都为空（旧客户端不会写入它不认识的新列）。</summary>
+    private static bool HasOnlyEmptyTrailingFields(object?[] fields, int count)
+    {
+        for (var i = count; i < fields.Length; i++)
+        {
+            if (fields[i] is null)
+                continue;
+            if (fields[i] is string text && text.Length == 0)
+                continue;
+            return false;
+        }
+        return true;
     }
 
     // —— 内部实现 ——
@@ -795,13 +860,17 @@ public class AuditLogService : IAuditLogService
     }
 
     private static AuditVerifyResult Bad(long seq, long checkedCount, string message,
-        long weakUnkeyed = 0, bool missingKey = false) =>
+        long weakUnkeyed = 0, long legacyRows = 0, long? firstLegacySeq = null, bool missingKey = false,
+        long? lastLegacySeq = null) =>
         new()
         {
             Ok = false,
             Checked = checkedCount,
             FirstBadSeq = seq,
             WeakUnkeyed = weakUnkeyed,
+            LegacyFormatRows = legacyRows,
+            LegacyFormatFirstSeq = firstLegacySeq,
+            LegacyFormatLastSeq = lastLegacySeq,
             MissingKey = missingKey,
             Message = message
         };
@@ -900,13 +969,13 @@ public class AuditLogService : IAuditLogService
 
         foreach (var row in rows)
         {
-            var payload = row.Kind == "cmd"
-                ? ReadCommandPayload(connection, tx, row.RowId)
-                : ReadSqlPayload(connection, tx, row.RowId);
-            if (payload is null)
+            var fields = row.Kind == "cmd"
+                ? ReadCommandFields(connection, tx, row.RowId)
+                : ReadSqlFields(connection, tx, row.RowId);
+            if (fields is null)
                 continue;
 
-            var algorithm = DetectAlgorithm(row.Kind, row.RowId, payload, row.PrevHash, row.RecordHash);
+            var algorithm = DetectAlgorithm(row.Kind, row.RowId, fields, row.PrevHash, row.RecordHash);
             if (algorithm is null)
                 continue;
 
@@ -922,18 +991,31 @@ public class AuditLogService : IAuditLogService
         tx.Commit();
     }
 
-    /// <summary>按历史 RecordHash 判断当时使用的算法；两者都不匹配时返回 null（保留待校验时报告）。</summary>
-    private string? DetectAlgorithm(string kind, long rowId, string payload, string prev, string recordHash)
+    /// <summary>
+    /// 按历史 RecordHash 判断当时使用的算法（同时兼容当前完整 payload 与旧版客户端的旧 payload 前缀）；
+    /// 两者都不匹配时返回 null（保留待校验时报告）。
+    /// </summary>
+    private string? DetectAlgorithm(string kind, long rowId, object?[] fields, string prev, string recordHash)
     {
-        if (_signingKey is { Length: > 0 })
+        var minFields = kind == "cmd" ? CommandPayloadMinFields : SqlPayloadMinFields;
+        for (var count = fields.Length; count >= minFields; count--)
         {
-            var hmac = ComputeHmacHash(kind, rowId, payload, prev);
-            if (string.Equals(hmac, recordHash, StringComparison.OrdinalIgnoreCase))
-                return AlgorithmHmac;
+            if (count != fields.Length && !HasOnlyEmptyTrailingFields(fields, count))
+                continue;
+            var payload = BuildPayload(fields, count);
+            if (_signingKey is { Length: > 0 })
+            {
+                var hmac = ComputeHmacHash(kind, rowId, payload, prev);
+                if (string.Equals(hmac, recordHash, StringComparison.OrdinalIgnoreCase))
+                    return AlgorithmHmac;
+            }
+
+            var plain = ComputePlainHash(kind, rowId, payload, prev);
+            if (string.Equals(plain, recordHash, StringComparison.OrdinalIgnoreCase))
+                return AlgorithmSha256;
         }
 
-        var plain = ComputePlainHash(kind, rowId, payload, prev);
-        return string.Equals(plain, recordHash, StringComparison.OrdinalIgnoreCase) ? AlgorithmSha256 : null;
+        return null;
     }
 
     /// <summary>v5 及更早 → v7：保留记录，按当前 payload 重建哈希链（链首重新从 Genesis 开始）。</summary>
@@ -981,12 +1063,13 @@ public class AuditLogService : IAuditLogService
         {
             if (!seen.Add((kind, id)))
                 continue;
-            var payload = kind == "cmd"
-                ? ReadCommandPayload(connection, tx, id)
-                : ReadSqlPayload(connection, tx, id);
-            if (payload is null)
+            var fields = kind == "cmd"
+                ? ReadCommandFields(connection, tx, id)
+                : ReadSqlFields(connection, tx, id);
+            if (fields is null)
                 continue;
 
+            var payload = BuildPayload(fields, fields.Length);
             var hash = ComputeHash(kind, id, payload, prev);
             using var insert = connection.CreateCommand();
             insert.Transaction = tx;
@@ -1019,20 +1102,25 @@ public class AuditLogService : IAuditLogService
     private const string SqlPayloadColumns =
         "DataSourceId, DataSourceName, Operation, Sql, Status, Result, RowsAffected, DurationMs, Timestamp, SessionId, Tool, Category, Decision, UserId";
 
-    private static string? ReadCommandPayload(SqliteConnection connection, SqliteTransaction? tx, long id)
-        => ReadPayload(connection, tx, "AuditLogs", "AuditLogsHistory", CommandPayloadColumns, id);
+    /// <summary>
+    /// 历史最早版本（v1）payload 的字段数：Command 10 个（到 FileSize）/ SQL 9 个（到 Timestamp）。
+    /// 后续版本只会在尾部追加字段（SessionId / Tool / Category / Decision / UserId），旧客户端只哈希其已知前缀。
+    /// </summary>
+    private const int CommandPayloadMinFields = 10;
+    private const int SqlPayloadMinFields = 9;
 
-    private static string? ReadSqlPayload(SqliteConnection connection, SqliteTransaction? tx, long id)
-        => ReadPayload(connection, tx, "SqlAuditLogs", "SqlAuditLogsHistory", SqlPayloadColumns, id);
+    private static object?[]? ReadCommandFields(SqliteConnection connection, SqliteTransaction? tx, long id)
+        => ReadFields(connection, tx, "AuditLogs", "AuditLogsHistory", CommandPayloadColumns, id);
 
-    private static string? ReadPayload(SqliteConnection connection, SqliteTransaction? tx,
+    private static object?[]? ReadSqlFields(SqliteConnection connection, SqliteTransaction? tx, long id)
+        => ReadFields(connection, tx, "SqlAuditLogs", "SqlAuditLogsHistory", SqlPayloadColumns, id);
+
+    private static object?[]? ReadFields(SqliteConnection connection, SqliteTransaction? tx,
         string liveTable, string historyTable, string columns, long id)
-    {
-        var live = ReadPayloadFrom(connection, tx, liveTable, columns, id);
-        return live ?? ReadPayloadFrom(connection, tx, historyTable, columns, id);
-    }
+        => ReadFieldsFrom(connection, tx, liveTable, columns, id)
+           ?? ReadFieldsFrom(connection, tx, historyTable, columns, id);
 
-    private static string? ReadPayloadFrom(SqliteConnection connection, SqliteTransaction? tx,
+    private static object?[]? ReadFieldsFrom(SqliteConnection connection, SqliteTransaction? tx,
         string table, string columns, long id)
     {
         using var cmd = connection.CreateCommand();
@@ -1043,10 +1131,10 @@ public class AuditLogService : IAuditLogService
         if (!reader.Read())
             return null;
 
-        var fields = new List<object?>();
+        var fields = new object?[reader.FieldCount];
         for (var i = 0; i < reader.FieldCount; i++)
-            fields.Add(reader.IsDBNull(i) ? null : reader.GetValue(i));
-        return BuildPayload(fields.ToArray());
+            fields[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+        return fields;
     }
 
     private async Task AppendChainAsync(SqliteConnection connection, SqliteTransaction tx, string kind, long rowId, string payload)
@@ -1074,53 +1162,60 @@ public class AuditLogService : IAuditLogService
         await insert.ExecuteNonQueryAsync();
     }
 
-    private async Task<string?> ReadCommandPayloadAsync(SqliteConnection connection, SqliteTransaction? tx, long id)
+    private async Task<object?[]?> ReadCommandFieldsAsync(SqliteConnection connection, SqliteTransaction? tx, long id)
+        => await ReadFieldsAsync(connection, tx, "AuditLogs", "AuditLogsHistory", CommandPayloadColumns, id)
+               .ConfigureAwait(false);
+
+    private async Task<object?[]?> ReadSqlFieldsAsync(SqliteConnection connection, SqliteTransaction? tx, long id)
+        => await ReadFieldsAsync(connection, tx, "SqlAuditLogs", "SqlAuditLogsHistory", SqlPayloadColumns, id)
+               .ConfigureAwait(false);
+
+    private static async Task<object?[]?> ReadFieldsAsync(SqliteConnection connection, SqliteTransaction? tx,
+        string liveTable, string historyTable, string columns, long id)
+    {
+        var live = await ReadFieldsFromAsync(connection, tx, liveTable, columns, id).ConfigureAwait(false);
+        return live ?? await ReadFieldsFromAsync(connection, tx, historyTable, columns, id).ConfigureAwait(false);
+    }
+
+    private static async Task<object?[]?> ReadFieldsFromAsync(SqliteConnection connection, SqliteTransaction? tx,
+        string table, string columns, long id)
     {
         await using var cmd = connection.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT ServerId, ServerName, Command, Result, Status, Timestamp, ExitCode, IsFileTransfer, FilePath, FileSize, SessionId, Tool, Category, Decision, UserId FROM AuditLogs WHERE Id = @Id";
+        cmd.CommandText = $"SELECT {columns} FROM {table} WHERE Id = @Id";
         cmd.Parameters.AddWithValue("@Id", id);
-        if (await ReadPayloadAsync(cmd, commandSource: true) is { } live)
-            return live;
+        await using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+        if (!await reader.ReadAsync().ConfigureAwait(false))
+            return null;
 
-        cmd.CommandText = "SELECT ServerId, ServerName, Command, Result, Status, Timestamp, ExitCode, IsFileTransfer, FilePath, FileSize, SessionId, Tool, Category, Decision, UserId FROM AuditLogsHistory WHERE Id = @Id";
-        cmd.Parameters["@Id"].Value = id;
-        return await ReadPayloadAsync(cmd, commandSource: true);
+        var fields = new object?[reader.FieldCount];
+        for (var i = 0; i < reader.FieldCount; i++)
+            fields[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+        return fields;
+    }
+
+    private async Task<string?> ReadCommandPayloadAsync(SqliteConnection connection, SqliteTransaction? tx, long id)
+    {
+        var fields = await ReadCommandFieldsAsync(connection, tx, id).ConfigureAwait(false);
+        return fields is null ? null : BuildPayload(fields, fields.Length);
     }
 
     private async Task<string?> ReadSqlPayloadAsync(SqliteConnection connection, SqliteTransaction? tx, long id)
     {
-        await using var cmd = connection.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT DataSourceId, DataSourceName, Operation, Sql, Status, Result, RowsAffected, DurationMs, Timestamp, SessionId, Tool, Category, Decision, UserId FROM SqlAuditLogs WHERE Id = @Id";
-        cmd.Parameters.AddWithValue("@Id", id);
-        if (await ReadPayloadAsync(cmd, commandSource: false) is { } live)
-            return live;
-
-        cmd.CommandText = "SELECT DataSourceId, DataSourceName, Operation, Sql, Status, Result, RowsAffected, DurationMs, Timestamp, SessionId, Tool, Category, Decision, UserId FROM SqlAuditLogsHistory WHERE Id = @Id";
-        cmd.Parameters["@Id"].Value = id;
-        return await ReadPayloadAsync(cmd, commandSource: false);
-    }
-
-    private static async Task<string?> ReadPayloadAsync(SqliteCommand cmd, bool commandSource)
-    {
-        await using var reader = await cmd.ExecuteReaderAsync();
-        if (!await reader.ReadAsync())
-            return null;
-
-        var fields = new List<object?>();
-        for (var i = 0; i < reader.FieldCount; i++)
-            fields.Add(reader.IsDBNull(i) ? null : reader.GetValue(i));
-
-        return BuildPayload(fields.ToArray());
+        var fields = await ReadSqlFieldsAsync(connection, tx, id).ConfigureAwait(false);
+        return fields is null ? null : BuildPayload(fields, fields.Length);
     }
 
     /// <summary>长度前缀拼接，避免字段内含分隔符造成歧义。</summary>
-    private static string BuildPayload(object?[] fields)
+    private static string BuildPayload(object?[] fields) => BuildPayload(fields, fields.Length);
+
+    /// <summary>只拼接前 <paramref name="count"/> 个字段：历史版本 payload 是当前字段列表的前缀。</summary>
+    private static string BuildPayload(object?[] fields, int count)
     {
         var sb = new StringBuilder();
-        foreach (var field in fields)
+        for (var i = 0; i < count; i++)
         {
+            var field = fields[i];
             var text = field switch
             {
                 null => string.Empty,
@@ -1206,14 +1301,22 @@ public class AuditLogService : IAuditLogService
                 if (string.Equals(row.Algorithm, AlgorithmSha256, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var payload = row.Kind == "cmd"
-                    ? ReadCommandPayload(connection, null, row.RowId)
-                    : ReadSqlPayload(connection, null, row.RowId);
-                if (payload is null)
+                var fields = row.Kind == "cmd"
+                    ? ReadCommandFields(connection, null, row.RowId)
+                    : ReadSqlFields(connection, null, row.RowId);
+                if (fields is null)
                     return true;
 
-                var plain = ComputePlainHash(row.Kind, row.RowId, payload, row.PrevHash);
-                if (!string.Equals(plain, row.RecordHash, StringComparison.OrdinalIgnoreCase))
+                var minFields = row.Kind == "cmd" ? CommandPayloadMinFields : SqlPayloadMinFields;
+                var plainMatched = false;
+                for (var count = fields.Length; count >= minFields && !plainMatched; count--)
+                {
+                    if (count != fields.Length && !HasOnlyEmptyTrailingFields(fields, count))
+                        continue;
+                    var plain = ComputePlainHash(row.Kind, row.RowId, BuildPayload(fields, count), row.PrevHash);
+                    plainMatched = string.Equals(plain, row.RecordHash, StringComparison.OrdinalIgnoreCase);
+                }
+                if (!plainMatched)
                     return true;
             }
 

@@ -13,6 +13,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,10">
@@ -31,6 +32,48 @@
                                      Visibility="{Binding Busy, Converter={StaticResource BoolToVis}}"/>
                     <ui:Button DockPanel.Dock="Right" Content="刷新统计" Padding="12,4" Click="OnRefresh"/>
                 </DockPanel>
+                <TextBlock Text="{Binding DataDirectorySettings.SourceText}" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <ui:Button Content="修改数据目录" Padding="12,4" Margin="0,0,6,0" Click="OnEditDataDir"
+                               ToolTip="保存后不立即迁移：重启 App 时自动复制、校验、切换并重启进入新目录"/>
+                    <ui:Button Content="打开目录" Padding="12,4" Click="OnOpenDataDir"/>
+                </StackPanel>
+                <Border Visibility="{Binding DataDirectorySettings.HasPending, Converter={StaticResource BoolToVis}}"
+                        BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1" CornerRadius="4"
+                        Padding="10" Margin="0,8,0,0">
+                    <DockPanel>
+                        <ui:Button DockPanel.Dock="Right" Content="取消待迁移" Padding="10,3" Margin="10,0,0,0"
+                                   Click="OnCancelPendingMigration"/>
+                        <TextBlock Text="{Binding DataDirectorySettings.PendingText}" TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Border>
+                <StackPanel Visibility="{Binding DataDirectorySettings.IsEditing, Converter={StaticResource BoolToVis}}"
+                            Margin="0,10,0,0">
+                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextSecondaryBrush}"
+                               Text="输入绝对路径，或相对程序目录的路径（如 data、..\LitSSH-Data）。保存后不会立即迁移；重启 App 时会自动复制、校验并切换，当前会话仍使用旧目录。若目标目录已有文件，保存时可选择“覆盖迁移”（先备份目标现有内容再替换）或“仅切换指针”（保留目标现有文件，只切换指针并重写目标配置/数据库中的旧路径，要求目标含 config.json）。"/>
+                    <Grid Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox Grid.Column="0" Text="{Binding DataDirectorySettings.EditPath, UpdateSourceTrigger=PropertyChanged}"
+                                 FontFamily="{DynamicResource AppFontMonoFamily}" VerticalContentAlignment="Center" Padding="6,4"/>
+                        <ui:Button Grid.Column="1" Content="浏览…" Margin="6,0,0,0" Padding="10,3" Click="OnBrowseDataDir"/>
+                        <ui:Button Grid.Column="2" Content="保存（重启后迁移）" Margin="6,0,0,0" Padding="10,3"
+                                   Click="OnSaveDataDir" IsEnabled="{Binding DataDirectorySettings.CanSave}"/>
+                    </Grid>
+                    <TextBlock Text="{Binding DataDirectorySettings.PreviewText}" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                    <TextBlock Text="{Binding DataDirectorySettings.ValidationMessage}" Margin="0,4,0,0" TextWrapping="Wrap"
+                               Foreground="OrangeRed"/>
+                    <ui:Button Content="取消" HorizontalAlignment="Right" Margin="0,6,0,0" Padding="10,3"
+                               Click="OnCancelEditDataDir"/>
+                </StackPanel>
+                <TextBlock Text="{Binding DataDirectorySettings.StatusMessage}" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource AppTextSecondaryBrush}"/>
                 <TextBlock Text="{Binding MigrationStatus}" Margin="0,6,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource AppTextSecondaryBrush}"/>
             </StackPanel>
@@ -49,7 +92,37 @@
             </ListView>
         </Border>
 
-        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+        <Border Grid.Row="2" Style="{DynamicResource CardBorderStyle}" Margin="0,10,0,0"
+                Visibility="{Binding DataDirectorySettings.HasRetainedDirectories, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+                <TextBlock Text="旧目录（迁移后保留在磁盘，可手动清理或切回）" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding DataDirectorySettings.RetainedDirectories}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,3">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:Button Content="切回此数据目录" Visibility="{Binding SwitchBackVisibility}"
+                                                   Padding="8,2" Margin="0,0,6,0" Tag="{Binding Path}" Click="OnSwitchBackDataDir"/>
+                                        <ui:Button Content="清理旧目录" Padding="8,2" Tag="{Binding Path}" Click="OnCleanupRetainedDir"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock>
+                                            <Run Text="{Binding Kind}"/><Run Text="  "/><Run Text="{Binding SizeText}"/>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding Path}" FontFamily="{DynamicResource AppFontMonoFamily}"
+                                                   FontSize="{DynamicResource AppFontSizeMicro}" TextWrapping="Wrap"
+                                                   Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <DockPanel Grid.Row="3" Margin="0,10,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <ui:Button Content="清理记忆历史" Padding="12,4" Margin="0,0,6,0" Click="OnPruneMemoryHistory"
                            ToolTip="每记忆保留最近 40 版，并清理超过 30 天的孤儿快照"/>

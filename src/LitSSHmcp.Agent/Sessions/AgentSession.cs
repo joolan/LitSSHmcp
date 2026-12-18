@@ -1459,7 +1459,9 @@ public sealed class AgentSession
                 _toolsByName.GetValueOrDefault("job_cancel"),
                 id => new Dictionary<string, object?> { ["jobId"] = id },
                 id => $"可稍后用 job_status(jobId=\"{id}\") 确认状态、job_result(jobId=\"{id}\") 获取完整结果，或 job_cancel(jobId=\"{id}\") 停止。",
-                progress, ct);
+                progress, ct,
+                progressFingerprint: text => JobProgressFingerprint(text, terminal: false),
+                stallHint: "请先 job_status 查看事件/日志判断是卡住还是慢任务；若为常驻服务请改用端口/HTTP 探测，不要用等待退出码的方式判定。 ");
         }
 
         if (string.Equals(toolName, "terminal_job", StringComparison.Ordinal))
@@ -1483,7 +1485,10 @@ public sealed class AgentSession
                 progress, ct,
                 finalize: (state, text) => state == "UNKNOWN"
                     ? "[结果未知：进程不在且无退出码，请结合日志判断；不要重跑有副作用的命令]\n" + text
-                    : text);
+                    : text,
+                progressFingerprint: text => JobProgressFingerprint(text, terminal: true),
+                stallHint: "请先 terminal_job(action=log) 查看日志：日志在写说明任务仍在推进（可能只是慢），完全无输出则可能卡住；" +
+                           "若启动的是常驻服务（web/数据库等），它不会输出结束标记，应另开命令用端口/HTTP 探测验证，且不要对它执行 cancel（会连带结束服务进程）。 ");
         }
 
         return null;
@@ -1498,7 +1503,9 @@ public sealed class AgentSession
         IAgentTool? cancelTool, Func<string, IDictionary<string, object?>>? cancelArguments,
         Func<string, string> resumeHint,
         IProgress<AgentEvent>? progress, CancellationToken ct,
-        Func<string, string, string>? finalize = null)
+        Func<string, string, string>? finalize = null,
+        Func<string, string>? progressFingerprint = null,
+        string stallHint = "")
     {
         var waitSeconds = Math.Clamp(_config.JobWaitTimeoutSeconds, 1, 7200);
         // 墙钟预算联动：等待时长不得超过本次运行的剩余预算（旧实现等待最长 900s 期间预算失效）。
@@ -1521,6 +1528,13 @@ public sealed class AgentSession
         var consecutivePollFailures = 0;
         string? lastPollError = null;
         var lastPollAction = "轮询";
+
+        // 停滞 / 耐心上限：避免"进度不变但日志一直写"或"常驻服务无结束信号"时傻等到墙钟超时。
+        var stallPolls = Math.Clamp(_config.JobStallPolls, 0, 1000);
+        var patientPolls = Math.Clamp(_config.JobPatientPolls, 0, 10000);
+        var lastFingerprint = string.Empty;
+        var stalledPolls = 0;
+        var nonTerminalPolls = 0;
 
         // 连续失败达阈值：返回与超时同构的 partial + jobId，模型/用户可接续而不丢后台任务。
         bool HandlePollFailure(string action, Exception ex)
@@ -1592,6 +1606,41 @@ public sealed class AgentSession
                     }
                 }
 
+                // 非终态：累计耐心并比对进展指纹。任一阈值到达即提前返回 partial（任务仍在后台，不自动取消）。
+                nonTerminalPolls++;
+                var fingerprint = progressFingerprint?.Invoke(statusText) ?? string.Empty;
+                if (fingerprint.Length > 0)
+                {
+                    if (string.Equals(fingerprint, lastFingerprint, StringComparison.Ordinal))
+                        stalledPolls++;
+                    else
+                        stalledPolls = 0;
+                    lastFingerprint = fingerprint;
+                }
+
+                if (stallPolls > 0 && stalledPolls >= stallPolls)
+                {
+                    progress?.Report(new AgentEvent(AgentEventKind.Warning,
+                        Text: $"job {jobId} 连续 {stalledPolls} 次轮询进度与日志均无变化，判定停滞并提前返回",
+                        ToolName: toolName));
+                    return originalText +
+                        $"\n[job 进展停滞({stalledPolls}次无变化)] 任务 {jobId} 状态 {lastState}，" +
+                        $"进度 {done?.ToString() ?? "?"}/{total?.ToString() ?? "?"}，连续 {stalledPolls} 次轮询未观察到新进展。" +
+                        " 可能已卡住，或属于无退出信号的常驻服务（这类不应等待退出码）。任务未取消，仍在后台执行。" +
+                        stallHint + resumeHint(jobId);
+                }
+                if (patientPolls > 0 && nonTerminalPolls >= patientPolls)
+                {
+                    progress?.Report(new AgentEvent(AgentEventKind.Warning,
+                        Text: $"job {jobId} 已轮询 {nonTerminalPolls} 次仍未结束，达到耐心上限并提前返回",
+                        ToolName: toolName));
+                    return originalText +
+                        $"\n[job 等待达到耐心上限({nonTerminalPolls}次轮询)] 任务 {jobId} 状态 {lastState}，" +
+                        $"进度 {done?.ToString() ?? "?"}/{total?.ToString() ?? "?"}，" +
+                        "日志可能仍在更新但迟迟没有结束信号——可能是持续输出的下载/循环任务，或无结束信号的常驻服务。" +
+                        " 请判断是否继续等待；常驻服务应改用端口/HTTP 探测验证而非等退出码。任务未取消，仍在后台执行。" +
+                        stallHint + resumeHint(jobId);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -1668,6 +1717,66 @@ public sealed class AgentSession
         catch (JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 从 job_status 结果文本提取"进展指纹"，用于停滞检测：只有指纹变化才视为有新进展。
+    /// MCP job：progressDone + 最近事件的最大 Seq（事件持续写入即视为有进展）；
+    /// terminal_job：仅取 output 中 ---LOG--- 之后的日志尾部，刻意排除 ps 的 etime（每秒都变，会掩盖停滞）。
+    /// 解析失败返回空串（空串不参与停滞计数，避免把"读不懂"误判为卡死）。
+    /// </summary>
+    private static string JobProgressFingerprint(string text, bool terminal)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return string.Empty;
+
+            if (terminal)
+            {
+                foreach (var p in doc.RootElement.EnumerateObject())
+                {
+                    if (!string.Equals(p.Name, "output", StringComparison.OrdinalIgnoreCase) ||
+                        p.Value.ValueKind != JsonValueKind.String) continue;
+                    var s = p.Value.GetString() ?? string.Empty;
+                    var marker = s.LastIndexOf("---LOG---", StringComparison.Ordinal);
+                    return marker >= 0 ? s[(marker + 9)..] : s;
+                }
+                return string.Empty;
+            }
+
+            var done = 0;
+            long maxSeq = 0;
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(p.Name, "progressDone", StringComparison.OrdinalIgnoreCase) &&
+                    p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var d))
+                {
+                    done = d;
+                }
+                else if (string.Equals(p.Name, "RecentEvents", StringComparison.OrdinalIgnoreCase) &&
+                         p.Value.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var e in p.Value.EnumerateArray())
+                    {
+                        if (e.ValueKind != JsonValueKind.Object) continue;
+                        foreach (var ep in e.EnumerateObject())
+                        {
+                            if (string.Equals(ep.Name, "seq", StringComparison.OrdinalIgnoreCase) &&
+                                ep.Value.ValueKind == JsonValueKind.Number &&
+                                ep.Value.TryGetInt64(out var seq) && seq > maxSeq)
+                                maxSeq = seq;
+                        }
+                    }
+                }
+            }
+            return $"{done}:{maxSeq}";
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
         }
     }
 

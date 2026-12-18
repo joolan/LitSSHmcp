@@ -773,7 +773,7 @@ public sealed class DatasourceAiViewModel : INotifyPropertyChanged, IAsyncDispos
         try
         {
             var baseDir = string.IsNullOrWhiteSpace(_config.SpillDir)
-                ? Path.Combine(ConfigPaths.AppDataDir, "spills")
+                ? ConfigPaths.SpillsDir
                 : _config.SpillDir;
             _spill = new SpillStore(BuildSpillDir(baseDir, _datasource.Id, _database),
                 _config.SpillRetentionDays);

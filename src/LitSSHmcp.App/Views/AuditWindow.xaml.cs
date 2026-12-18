@@ -153,9 +153,15 @@ public partial class AuditWindow : Wpf.Ui.Controls.FluentWindow
                 if (result.FirstBadSeq is { } badSeq)
                     body += $"\n首个异常 Seq={badSeq}";
                 body += $"\n已校验 {result.Checked} 条链记录。";
+                if (result.LegacyFormatRows > 0)
+                {
+                    body += $"\n\n警告：其中 {result.LegacyFormatRows} 条由旧版客户端按旧字段格式写入（Seq={result.LegacyFormatFirstSeq}~{result.LegacyFormatLastSeq}），内容未被篡改。";
+                    body += "\n说明：这些是已经写进审计库的历史记录，升级或重启客户端都不会使其消失（需保留原记录才能维护哈希链）；若再次校验时总数增加、但旧格式条数仍保持不变，即说明新记录已由新版客户端正常写入。";
+                    body += "\n若条数仍在增加：说明仍有旧版 LitSSHmcp.McpServer（或旧版 CLI）在写同一个数据目录。请完全退出第三方 AI 客户端（含托盘/后台进程），把其 MCP 启动路径改为当前安装目录下的 mcp\\LitSSHmcp.McpServer.exe，或升级 CLI，结束残留旧进程后再重新启动客户端校验。";
+                }
 
                 var headline = result.Ok
-                    ? result.WeakUnkeyed > 0 ? "校验通过（有警告）" : "校验通过"
+                    ? result.WeakUnkeyed > 0 || result.LegacyFormatRows > 0 ? "校验通过（有警告）" : "校验通过"
                     : result.MissingKey ? "无法完成校验" : "校验失败";
                 ResultDialog.Show(this, "审计完整性", headline, body, isError: !result.Ok);
             }

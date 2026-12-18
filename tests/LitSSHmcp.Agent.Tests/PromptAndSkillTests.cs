@@ -1,4 +1,5 @@
 using LitSSHmcp.Agent;
+using LitSSHmcp.Core.Services.Storage;
 using Xunit;
 
 namespace LitSSHmcp.Agent.Tests;
@@ -233,6 +234,52 @@ public class SystemPromptBuilderTests
         Assert.Contains("shared/worklogs/2026/2026-10-28.md", enabled);
         Assert.Contains("ops_doc_read(action=\"list\", path=\"shared/worklogs\")", enabled);
         Assert.DoesNotContain("ops_worklog_write", enabled);
+    }
+
+    [Fact]
+    public void Default_prompt_paths_match_data_directory_layout()
+    {
+        // P1：系统提示注入的技能根/共享工作区/日志目录与工具实际默认根一致，不再指向「我的文档\LitSSH」
+        Assert.Equal(Path.Combine(ConfigPaths.AppDataDir, "skills"), ConfigPaths.SkillsDir);
+        Assert.Equal(Path.Combine(ConfigPaths.AppDataDir, "workspace"), ConfigPaths.WorkspaceDir);
+        Assert.Equal(Path.Combine(ConfigPaths.AppDataDir, "spills"), ConfigPaths.SpillsDir);
+        Assert.Equal(Path.Combine(ConfigPaths.AppDataDir, "jobs"), ConfigPaths.JobsDir);
+        Assert.Equal(ConfigPaths.SkillsDir, SkillRegistry.StableDir);
+        Assert.Equal(ConfigPaths.WorkspaceDir, WorkspaceTools.ResolveDir(null));
+
+        var workLogs = Path.Combine(ConfigPaths.WorkspaceDir, "worklogs");
+        var prompt = SystemPromptBuilder.Build(null, "SKILL_INDEX", null,
+            skillsRoot: ConfigPaths.SkillsDir,
+            sharedWorkspaceDir: ConfigPaths.WorkspaceDir,
+            workLog: true, workLogDir: workLogs);
+        Assert.Contains(ConfigPaths.SkillsDir, prompt);
+        Assert.Contains(ConfigPaths.WorkspaceDir, prompt);
+        Assert.Contains(workLogs, prompt);
+        Assert.DoesNotContain(ConfigPaths.LegacyWorkspaceDir, prompt);
+    }
+
+    [Fact]
+    public void Effective_directory_helpers_follow_data_directory_and_explicit_overrides()
+    {
+        Assert.Equal(ConfigPaths.WorkspaceDir, ConfigPaths.EffectiveWorkspaceDir(null));
+        Assert.Equal(ConfigPaths.WorkspaceDir, ConfigPaths.EffectiveWorkspaceDir("  "));
+        Assert.Equal(@"D:\ext\ws", ConfigPaths.EffectiveWorkspaceDir(@"D:\ext\ws"));
+
+        Assert.Equal(ConfigPaths.SkillsDir, ConfigPaths.EffectiveSkillsDir(null));
+        Assert.Equal(@"D:\ext\skills", ConfigPaths.EffectiveSkillsDir(@" D:\ext\skills "));
+
+        Assert.Equal(ConfigPaths.SpillsDir, ConfigPaths.EffectiveSpillsDir(string.Empty));
+        Assert.Equal(@"D:\ext\spills", ConfigPaths.EffectiveSpillsDir(@"D:\ext\spills"));
+
+        Assert.Equal(ConfigPaths.JobsDir, ConfigPaths.EffectiveJobsDir(null));
+        Assert.Equal(@"D:\ext\jobs", ConfigPaths.EffectiveJobsDir(@"D:\ext\jobs"));
+
+        Assert.Equal(Path.Combine(ConfigPaths.WorkspaceDir, "worklogs"),
+            ConfigPaths.EffectiveWorkLogDir(null));
+        Assert.Equal(Path.Combine(@"D:\ext\ws", "logs"),
+            ConfigPaths.EffectiveWorkLogDir("logs", @"D:\ext\ws"));
+        Assert.Equal(@"D:\ext\logs",
+            ConfigPaths.EffectiveWorkLogDir(@"D:\ext\logs", @"D:\ext\ws"));
     }
 }
 

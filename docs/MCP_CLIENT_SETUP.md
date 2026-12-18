@@ -2,6 +2,8 @@
 
 先发布（见 [快速开始](../README.md#快速开始)）得到 `LitSSHmcp.McpServer.exe`，再按客户端填入配置。
 
+> **配置文件定位**：MCP 服务与 App 共用统一数据目录，按 `LITSSH_DATA_DIR` 环境变量 > `%APPDATA%\LitSSH\data-root.json` 指针 > 默认 `%APPDATA%\LitSSH` 解析 `config.json`。若在 App 中修改过数据目录，独立发布的 MCP 服务会自动跟随，无需在程序目录放置指针；若锚点损坏、目录不存在、缺少 `config.json` 或存在待重启迁移，MCP 会直接失败退出并输出明确原因（不静默新建空配置），请先启动 App 完成迁移或修复配置，也可用环境变量 `LITSSH_DATA_DIR` 临时指定。运行日志写入数据目录 `logs/data-root-migration.log`。
+
 <details>
 <summary><b>Claude Desktop</b>（编辑 <code>%APPDATA%\Claude\claude_desktop_config.json</code>）</summary>
 

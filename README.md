@@ -12,9 +12,6 @@
   <img src="docs/images/readme/01-home.png" alt="LitSSH MCP 桌面端 · 首页看板" width="960">
 </p>
 
-<p align="center">
-</p>
-
 > 🤖 本项目使用 [Opencode](https://opencode.ai/) AI 助手开发。
 
 ## 为什么选择 LitSSH MCP
@@ -70,8 +67,8 @@
 | SSH 运维 | 命令执行、sudo、连接测试、文件上传下载、目录浏览、整机快照；会话管理支持标签/目录树、悬浮操作栏与平铺布局，终端支持宽度重排、软换行还原、按缓冲区绝对行锚定的跨屏选区/边缘自动滚动与「复制全部」；交互式终端启用 keepalive 与存活看门狗，静默断线自动重连并明确提示 |
 | 文件传输 | FTP / FTPS / SFTP 站点管理、双栏浏览、上传下载、传输队列（暂停/继续、取消单项或全部）；FTPS 支持自定义 CA、证书指纹固定、客户端证书、TLS 版本、SOCKS/HTTP 代理；支持并发、续传、暂停、限速和覆盖/跳过/重命名策略 |
 | 远程文件 | SFTP 浏览与远程回收站；列目录全程走纯 SFTP，不依赖 shell，适配 `/sbin/nologin` 账号；属性显示符号链接指向、目录大小按需计算、下载文件名自动清洗；在线编辑器支持多 Tab、编码/换行转换、查找替换、冲突检测、Diff、备份历史（查看/比较/恢复/删除）与文件权限保留 |
-| 长任务 | `job_start` 后台执行、逐台进度、结构化结果、事件断点续读、取消与任务列表 |
-| AI 运维助手 | Ops 专注 profile、统一意图路由、`ops_record` 知识沉淀、事件/资产画像、可信脚本哈希；长期记忆按资产隔离（工具调用级归属、跨服务器召回防串味、资产名/主机可读标签），支持设置界面配置召回阈值、旧数据资产归属回填、事件自动蒸馏经验草稿、召回遥测与 golden set 回归门禁；SSH 终端内 AI 侧栏限定当前服务器与命令/提权工具，并支持按服务器开关/清空终端记忆 |
+| 长任务 | `job_start` 后台执行、逐台进度、结构化结果、事件断点续读、取消与任务列表；停滞检测对「进度不变但日志仍在写」与「迟迟无结束信号」的任务提前返回并给指引（不自动取消），常驻服务改用后台化 + 端口探测验证 |
+| AI 运维助手 | Ops 专注 profile、统一意图路由、`ops_record` 知识沉淀、事件/资产画像、可信脚本哈希；本地 Harness 原语（`ops_glob` / `ops_grep` 工作区检索、`ops_edit` 带精确匹配校验与 diff 预览的原子编辑、外置版本化 Hooks 确定性拦截、证据账本与幂等键、会话级 `tool_catalog` 按需查工具参数）；长期记忆按资产隔离（工具调用级归属、跨服务器召回防串味、资产名/主机可读标签），支持设置界面配置召回阈值、旧数据资产归属回填、事件自动蒸馏经验草稿、召回遥测与 golden set 回归门禁；SSH 终端内 AI 侧栏限定当前服务器与命令/提权工具，并支持按服务器开关/清空终端记忆 |
 | 批量变更 | 多机并发执行，计划 / 预检 / 金丝雀 / 回滚 |
 | 数据源 | MySQL / PostgreSQL / SQL Server 查询、诊断、写操作审批；SQLite 本机或远程 SSH 文件（远程第一期只读，需目标机 sqlite3 3.33+，可指定 sqlite3 路径；远程元数据 30 秒缓存；MCP 不开放写）；Redis 只读、写入与诊断；工作台支持表/视图/存储过程浏览、DDL 查看与分页（SQL Server 2008 兼容） |
 | 数据源 AI | 数据库工作台内按数据源隔离的 AI 侧栏：schema / 表结构检索、只读查询、执行计划与结果回传；写操作执行前 SQL 确认；支持 MySQL / PostgreSQL / SQL Server / SQLite |
@@ -159,7 +156,7 @@ dotnet run --project src/LitSSHmcp.App
 
 在“SSH 服务器管理”页添加服务器（主机 / 端口 / 账号 / 密码或密钥 / 提权方式），在“数据源”页添加 MySQL / PostgreSQL / SQL Server / SQLite / Redis，随后可以连接终端、采集快照、查看拓扑、打开数据库工作台，或把 MCP 服务接入 AI 客户端。
 
-配置位置：`%APPDATA%\LitSSH\config.json`。完整字段见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md) 和 [`config/config.example.json`](config/config.example.json)。
+配置位置：默认 `%APPDATA%\LitSSH\config.json`，可在 App「设置 → 存储维护 → 存储统计」修改**数据目录**（默认 `%APPDATA%\LitSSH`，支持相对程序目录的路径），保存后重启生效并自动迁移数据、重写配置与会话路径；工作区 / 技能 / spill / 工作日志 / Web jobs 留空时统一位于数据目录下（`workspace`、`skills`、`spills`、`workspace\worklogs`、`jobs`），旧默认 `我的文档\LitSSH` 与历史显式覆盖目录在首次升级时自动复制迁入并清空覆盖字段（失败或选「暂不迁移」时保留旧工作区）。**目标目录已有内容时**可在保存时选择「覆盖迁移」（目标现有内容先移到同级备份目录再复制）或「仅切换指针」（保留目标现有文件，只切换指针并重写目标 `config.json` / `agent.db` 中的旧绝对路径，适合从其他电脑拷来的完整数据目录或不同目录来回切）；「AI 助手设置」与「安全设置」中的目录项为只读展示实际生效路径，不再手工覆盖。MCP / Web / CLI 通过共享锚点 `%APPDATA%\LitSSH\data-root.json` 自动跟随，详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。完整字段见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md) 和 [`config/config.example.json`](config/config.example.json)。
 
 ### 接入 AI 客户端
 
@@ -224,6 +221,7 @@ litssh deny <审批ID>               # 拒绝
 | 文档 | 内容 |
 |------|------|
 | [docs/APP_GUIDE.md](docs/APP_GUIDE.md) | 桌面 App 使用指南：页面、终端、文件传输、远程文件在线编辑、数据源（MySQL / PostgreSQL / SQL Server / SQLite / Redis）、拓扑、AI 助手、设置 |
+| [docs/HELP.md](docs/HELP.md) | 应用内「帮助」窗口说明的唯一事实来源：快速上手与功能速查 |
 | [docs/WEB_GUIDE.md](docs/WEB_GUIDE.md) | Web 助手：启动、账号、安全边界 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构设计：分层、模块、安全、拓扑、线程模型、扩展点 |
 | [docs/TOOLS.md](docs/TOOLS.md) | 43 个常规工具 + 1 个宿主内部工具完整参考 |

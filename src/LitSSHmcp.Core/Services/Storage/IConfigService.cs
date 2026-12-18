@@ -82,6 +82,7 @@ public class ConfigService : IConfigService, IStrictConfigService
 
     private readonly string _configPath;
     private readonly ISecretProtector _protector;
+    private readonly Func<DataRootResolution>? _resolutionProvider;
 
     private sealed class ConfigSnapshot(AppConfig config)
     {
@@ -113,14 +114,21 @@ public class ConfigService : IConfigService, IStrictConfigService
 
     private readonly record struct FileStamp(DateTime LastWriteUtc, long Length);
 
-    public ConfigService() : this(ConfigPaths.ConfigFile, new DpapiSecretProtector())
+    /// <summary>默认路径构造（生产入口）：强制数据目录启动门卫，无效锚点/待迁移时 fail-closed 不建空配置。</summary>
+    public ConfigService() : this(ConfigPaths.ConfigFile, new DpapiSecretProtector(), () => ConfigPaths.Resolution)
     {
     }
 
-    public ConfigService(string configPath, ISecretProtector protector)
+    public ConfigService(string configPath, ISecretProtector protector) : this(configPath, protector, null)
+    {
+    }
+
+    internal ConfigService(string configPath, ISecretProtector protector,
+        Func<DataRootResolution>? resolutionProvider)
     {
         _configPath = configPath;
         _protector = protector;
+        _resolutionProvider = resolutionProvider;
     }
 
     public string GetConfigPath() => _configPath;
@@ -131,6 +139,7 @@ public class ConfigService : IConfigService, IStrictConfigService
 
     private async Task<AppConfig> LoadConfigCoreAsync(bool failOnCorrupt)
     {
+        EnsureDataRootReady();
         if (!File.Exists(_configPath))
         {
             var defaultConfig = CreateDefaultConfig();
@@ -232,8 +241,15 @@ public class ConfigService : IConfigService, IStrictConfigService
         }
     }
 
+    private void EnsureDataRootReady()
+    {
+        if (_resolutionProvider is not null)
+            DataRootStartupGuard.EnsureReady(_resolutionProvider());
+    }
+
     public async Task SaveConfigAsync(AppConfig config)
     {
+        EnsureDataRootReady();
         await SaveGate.WaitAsync();
         try
         {

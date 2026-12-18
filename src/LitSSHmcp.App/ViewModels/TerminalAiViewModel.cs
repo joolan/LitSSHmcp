@@ -545,6 +545,8 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
             cfg.ToolResultMaxChars = Math.Max(cfg.ToolResultMaxChars, 12_000);
 
         var spill = CreateSpillStore(cfg);
+        var workLog = CreateTerminalWorkLog(cfg);
+        var changeNoteTool = CreateChangeNoteTool(cfg, workLog);
         var tools = new List<IAgentTool>
         {
             new TerminalAiTool(_terminal, _runner, _filter, _audit,
@@ -554,6 +556,8 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
             new TerminalJobTool(_terminal, _runner, _filter, _audit,
                 _approval, () => AutoApproveEnabled, _jobStore)
         };
+        if (changeNoteTool is not null)
+            tools.Add(changeNoteTool);
         // 大输出落盘后模型可用 spill(read/grep/list/json) 按需取回，避免预览不全就反复重跑命令。
         // 单页读取必须用独立上限：上面把本会话 ToolResultMaxChars 抬到了 12k（预览预算），
         // 直接传给 spill 会让一次 read 回 12k，连续分页迅速顶到上下文阈值并打散缓存前缀。
@@ -565,7 +569,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         var server = _terminal.Server;
         var memory = _memory;
         _session = new AgentSession(
-            client, provider, tools, BuildSystemPrompt(spill is not null), cfg,
+            client, provider, tools, BuildSystemPrompt(spill is not null, changeNoteTool is not null), cfg,
             history: _pendingHistory,
             recall: memory is null
                 ? null
@@ -573,6 +577,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
                     ? memory.RecallAsync(query, assetIds: new[] { serverAsset }, ct: token)
                     : Task.FromResult<string?>(null),
             spill: spill,
+            workLog: workLog,
             // 跨模型/新对话保留的 jobId 摘要以 User 临时上下文注入，避免放系统提示词被当成高权限指令。
             workingMemoryJson: _jobStore.BuildResumeFactsJson(),
             assetGraph: $"- {serverAsset} | {server.Name} | {server.Host}:{server.Port}",
@@ -618,9 +623,51 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
         try
         {
             var dir = string.IsNullOrWhiteSpace(cfg.SpillDir)
-                ? Path.Combine(ConfigPaths.AppDataDir, "spills")
+                ? ConfigPaths.SpillsDir
                 : cfg.SpillDir;
             return new SpillStore(dir, cfg.SpillRetentionDays, ownerUserId: "terminal-" + _terminal.Server.Id);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 终端变更自动归档（C 层）：工作日志仍落在共享工作区，与通用助手同一份流水；
+    /// 条目带服务器标签 + 终端 LayoutKey，区分同机多终端；叠加服务器凭据脱敏。
+    /// </summary>
+    internal WorkLogStore? CreateTerminalWorkLog(AgentConfig cfg)
+    {
+        try
+        {
+            var server = _terminal.Server;
+            return WorkLogStore.TryCreate(
+                cfg.WorkLog ?? new AgentWorkLogConfig(),
+                WorkspaceTools.ResolveDir(cfg.WorkspaceDir),
+                ownerUserId: null,
+                scopeByOwner: false,
+                scopeLabel: $"ssh:{server.Id}/{server.Name}",
+                fixedSessionId: "terminal-" + _terminal.LayoutKey,
+                textRedactor: text => TerminalCommandSafety.Redact(text, server));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>终端变更补充说明（B 层）：受开关控制；归属由宿主绑定，模型只填结构化字段。</summary>
+    internal IAgentTool? CreateChangeNoteTool(AgentConfig cfg, WorkLogStore? workLog)
+    {
+        if (workLog is null || cfg.WorkLog?.TerminalChangeNotes != true)
+            return null;
+        try
+        {
+            var server = _terminal.Server;
+            var store = new OpsChangeNoteStore(WorkspaceTools.ResolveDir(cfg.WorkspaceDir),
+                textRedactor: text => TerminalCommandSafety.Redact(text, server));
+            return OpsChangeNoteTool.Create(store, server.Id, server.Name, _terminal.LayoutKey);
         }
         catch
         {
@@ -720,7 +767,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
     internal static string ComputeContextDelta(string context, string? lastInjected) =>
         ContextDelta.Compute(context, lastInjected);
 
-    private string BuildSystemPrompt(bool spillEnabled)
+    private string BuildSystemPrompt(bool spillEnabled, bool changeNoteEnabled)
     {
         var server = _terminal.Server;
         var sb = new StringBuilder();
@@ -734,7 +781,9 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
                           "需要完整内容或精确片段时用本地 spill 按需读取，不要因为预览不全就重复执行同一条命令。");
             sb.AppendLine(SpillTools.PromptGuidance);
         }
-        sb.AppendLine("远程终端操作只能使用 terminal_exec、terminal_sudo、terminal_job；不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库等其它工具（本地 spill 只读工具除外）。");
+        sb.AppendLine("远程终端操作只能使用 terminal_exec、terminal_sudo、terminal_job；不能操作其他服务器，也不能调用文件传输、快照、拓扑、数据库等其它工具（本地 spill 只读工具除外）。" +
+            (changeNoteEnabled ? "本地 ops_change_note 只写变更说明文档、不执行任何终端命令，属允许使用的例外。" : string.Empty));
+        sb.AppendLine(ChangeArchiveGuidance(changeNoteEnabled));
         sb.AppendLine("每轮只发起一个终端工具调用，等结果返回后再决定下一步；不要在一次回复里并行调用多个终端工具。" +
                       "本地 spill 是只读工具、不占用终端，不算终端轮次，可按返回头的 `下次 offset` 连续分页读取。");
         sb.AppendLine("terminal_exec 在当前用户可见的 SSH 终端 PTY 中执行，共享当前 cwd/env/alias/后台任务；terminal_sudo 用于提权。");
@@ -758,6 +807,11 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
     internal static string ResumeGuidance() =>
         "继续上次的后台任务时先用 terminal_job(action=list) 找回 jobId 和真实状态，不要重新启动同一任务；" +
         "任务工作记忆中可能有本服务器的历史任务句柄。";
+
+    /// <summary>变更归档指引的单一来源；提示词与契约测试共用，避免再次漂移。</summary>
+    internal static string ChangeArchiveGuidance(bool changeNoteEnabled) =>
+        "凡执行了会改变远程状态的命令，宿主会自动把命令、退出码与结果归档到运维工作日志，不要在回答里重复罗列命令流水。" +
+        (changeNoteEnabled ? "你能说清决策理由、回滚方案或影响资产时，用 ops_change_note 补一条结构化说明（summary 必填，一轮最多一次）；没有可补充的信息就不要调用。" : string.Empty);
 
     /// <summary>terminal_job 状态语义的单一来源；提示词与契约测试共用，避免再次漂移。</summary>
     internal static string JobStatusGuidance() =>

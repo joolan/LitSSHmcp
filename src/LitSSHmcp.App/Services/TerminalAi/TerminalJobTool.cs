@@ -57,7 +57,11 @@ public sealed class TerminalJobTool : IAgentTool
         "当前 SSH 服务器终端上的后台长任务。action=start 启动后台命令并返回 jobId（不阻塞 AI）；" +
         "action=status 返回 RUNNING/BUSY/COMPLETED/FAILED/UNKNOWN、exitCode 和最近日志；BUSY 表示终端被用户命令占用，稍后重试即可；任务结束时日志包含 LITSSH_JOB_DONE:<exitCode>。" +
         "action=log 读取日志；action=cancel 取消；action=list 列出任务。" +
-        "用于构建/下载/长脚本等长时间任务；不要用于 vim/top/tail -f 等交互式命令。命令必须单行，且不在命令内使用 sudo/su。";
+        "用于构建/下载/长脚本等会自行结束的长时间任务；不要用于 vim/top/tail -f 等交互式命令。命令必须单行，且不在命令内使用 sudo/su。" +
+        "【常驻服务不适用】启动 web/数据库/守护进程等长期运行、不会自行退出的服务时不要用本工具等待退出码：应让命令以 setsid/nohup 后台化并立即返回，再用端口/HTTP 探测验证服务是否起来；" +
+        "对这类服务不要执行 cancel，否则会连同服务进程一起结束。" +
+        "【迟迟不结束】若 status 长时间 RUNNING：先用 log 看日志——日志持续增长说明仍在推进（可能只是慢，继续观察）；完全无新输出则可能卡住，应停止等待并向用户说明，不要无限轮询。" +
+        "harness 会在进度与日志连续无变化、或轮询次数达到上限时自动提前返回并提示，此时依据上述原则判断下一步。";
 
     public async Task<object?> InvokeAsync(IDictionary<string, object?>? arguments, CancellationToken ct)
     {

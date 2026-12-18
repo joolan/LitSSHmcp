@@ -602,9 +602,9 @@ public static class SkillRegistry
     }
 
     /// <summary>
-    /// 稳定的技能根目录（<c>%APPDATA%\LitSSH\skills</c>）：跨重编译 / 升级保留，用户安装的技能放这里。
+    /// 稳定的技能根目录（数据目录下 <c>skills</c>，默认 <c>%APPDATA%\LitSSH\skills</c>）：跨重编译 / 升级保留，用户安装的技能放这里。
     /// </summary>
-    public static string StableDir => Path.Combine(ConfigPaths.AppDataDir, "skills");
+    public static string StableDir => ConfigPaths.SkillsDir;
 
     /// <summary>
     /// 解析技能根目录，优先级：显式配置 → 稳定目录（不存在则由随包目录迁移而来）→ 随包 <c>skills/</c>。

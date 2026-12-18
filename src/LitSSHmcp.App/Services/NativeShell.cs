@@ -35,6 +35,31 @@ public static class NativeShell
         });
     }
 
+    /// <summary>重启当前可执行文件（数据目录迁移/切回后由新进程按新锚点启动）。</summary>
+    public static bool RestartApplication()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+                return false;
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = true,
+                    WorkingDirectory = AppContext.BaseDirectory
+                }
+            };
+            return process.Start();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>用系统默认程序打开文件。</summary>
     public static void OpenFile(string path)
     {

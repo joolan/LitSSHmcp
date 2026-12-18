@@ -387,7 +387,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             if (externalServers.Length > 0)
             {
                 var externalResults = await Task.WhenAll(
-                    externalServers.Select(server => ConnectExternalMcpAsync(server, ct)));
+                    externalServers.Select(server => ConnectExternalMcpAsync(server, ct))).ConfigureAwait(false);
 
                 foreach (var result in externalResults)
                 {
@@ -411,7 +411,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             // 内置连接失败仍按原语义抛错（外部已连上的 host 由下方 catch 统一释放）
             if (builtinLeaseTask is not null)
             {
-                builtinLease = await builtinLeaseTask;
+                builtinLease = await builtinLeaseTask.ConfigureAwait(false);
                 builtinHost = builtinLease.Host;
                 hosts.Add(builtinHost);
                 if (!string.IsNullOrWhiteSpace(builtinHost.ServerInstructions))
@@ -421,7 +421,7 @@ public sealed class AgentRuntime : IAsyncDisposable
             {
                 try
                 {
-                    await builtinConnectTask;
+                    await builtinConnectTask.ConfigureAwait(false);
                 }
                 catch
                 {
@@ -578,7 +578,7 @@ public sealed class AgentRuntime : IAsyncDisposable
 
         // 记忆先于工具装配：memory != null 时注册 ops_memory_*（否则不暴露，提示词同步不注入该段）
         var (memory, memoryDisabledReason) = await TryCreateMemoryAsync(config, provider, ownerUserId,
-            scopeMemoryByOwner, isAdmin, ct, assetGraph);
+            scopeMemoryByOwner, isAdmin, ct, assetGraph).ConfigureAwait(false);
         var memoryTools = memory is null ? new List<IAgentTool>() : MemoryTools.Create(memory).ToList();
         var incidentTools = memory is null ? new List<IAgentTool>() : IncidentTools.Create(memory).ToList();
         // 诊断/变更报告契约：无记忆/只读模式下降级为“只生成报告、不落库”的只读工具。
@@ -746,7 +746,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         try
         {
             var dir = string.IsNullOrWhiteSpace(config.SpillDir)
-                ? Path.Combine(ConfigPaths.AppDataDir, "spills")
+                ? ConfigPaths.SpillsDir
                 : config.SpillDir;
             return new SpillStore(dir, config.SpillRetentionDays,
                 scopeByOwner ? (string.IsNullOrWhiteSpace(ownerUserId) ? "local" : ownerUserId) : null);
@@ -910,8 +910,10 @@ public sealed class AgentRuntime : IAsyncDisposable
                 config.Memory.Model, config.Memory.RecencyHalfLifeDays,
                 config.Memory.MaxRecallChars, config.Memory.EmbeddingTimeoutSeconds, reranker,
                 config.Memory.RecallRelativeMargin, AssetLabelMap.FromPrompt(assetGraph));
-            await memory.InitializeAsync(ct);
-            await RunMemoryMaintenanceAsync(memory, assetGraph, ct);
+            await memory.InitializeAsync(ct).ConfigureAwait(false);
+            // 维护是一次性幂等任务：每进程只调度一次并放到后台，不阻塞会话装配/切换
+            //（此前每次装配 Runtime 都同步跑一遍蒸馏，单次 2~5 秒，切会话即可感知卡顿）。
+            ScheduleMemoryMaintenance(memory, assetGraph);
             return (memory, null);
         }
         catch (Exception ex)
@@ -926,14 +928,28 @@ public sealed class AgentRuntime : IAsyncDisposable
     /// 1) 旧 raw 资产归属回填（只处理 AttributionState 为空的条目）；
     /// 2) 已解决事件自动蒸馏成待确认经验草稿（DedupeKey 去重）。
     /// 任一失败都静默跳过，绝不让维护任务拖垮记忆初始化。
+    /// 进程内只调度一次（后台执行）：维护不需要阻塞首开/切会话，且重复执行只是重复扫描。
     /// </summary>
+    private static int _memoryMaintenanceScheduled;
+
+    private static void ScheduleMemoryMaintenance(AgentMemoryService memory, string? assetGraph)
+    {
+        if (Interlocked.Exchange(ref _memoryMaintenanceScheduled, 1) != 0)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try { await RunMemoryMaintenanceAsync(memory, assetGraph, CancellationToken.None).ConfigureAwait(false); }
+            catch { /* 维护失败不影响记忆可用性；下次进程启动按幂等条件重试 */ }
+        });
+    }
+
     private static async Task RunMemoryMaintenanceAsync(AgentMemoryService memory, string? assetGraph,
         CancellationToken ct)
     {
         try
         {
             if (!string.IsNullOrWhiteSpace(assetGraph))
-                await MemoryAssetBackfiller.RunAsync(memory.Store, assetGraph, ct);
+                await MemoryAssetBackfiller.RunAsync(memory.Store, assetGraph, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -941,7 +957,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         }
         try
         {
-            await ExperienceDistiller.RunAsync(memory.Store, ct);
+            await ExperienceDistiller.RunAsync(memory.Store, ct).ConfigureAwait(false);
         }
         catch
         {

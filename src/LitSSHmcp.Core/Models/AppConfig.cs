@@ -77,7 +77,7 @@ public class WebHostConfig
 
     /// <summary>
     /// Web 会话工作区根（评估报告 §8.3 管理员可配）：会话目录为其下 <c>&lt;用户Id&gt;/s&lt;会话Id&gt;</c>；
-    /// 留空 = <c>%APPDATA%\LitSSH\jobs</c>。仅接受绝对路径（相对/非法值回退默认）。改动在 Web 重启后生效。
+    /// 留空 = &lt;数据目录&gt;\jobs（默认 %APPDATA%\LitSSH\jobs）。仅接受绝对路径（相对/非法值回退默认）。改动在 Web 重启后生效。
     /// </summary>
     public string JobsRoot { get; set; } = string.Empty;
 
@@ -160,10 +160,10 @@ public class AgentConfig
     /// <summary>追加在"基础行为约定 + MCP server instructions + 技能"之后的额外系统提示。</summary>
     public string SystemPrompt { get; set; } = string.Empty;
 
-    /// <summary>技能目录（其下每个子目录一个技能）；空=用稳定目录 %APPDATA%\LitSSH\skills（首次自动复制随包 skills/）。</summary>
+    /// <summary>技能目录（其下每个子目录一个技能）；空=用稳定目录 &lt;数据目录&gt;\skills（默认 %APPDATA%\LitSSH\skills，首次自动复制随包 skills/）。</summary>
     public string SkillsDir { get; set; } = string.Empty;
 
-    /// <summary>工作区目录（Agent 的文档读写工具 ops_doc_* 只能在此目录内读写）；空=默认「我的文档\LitSSH」。</summary>
+    /// <summary>工作区目录（Agent 的文档读写工具 ops_doc_* 只能在此目录内读写）；空=默认 &lt;数据目录&gt;\workspace。</summary>
     public string WorkspaceDir { get; set; } = string.Empty;
 
     /// <summary>保留最近 N 条消息（超出时丢弃最早的；0=不裁剪，仅受模型上限约束）。默认 120，约 30 轮工具型对话，与冷启动 30 轮对齐。</summary>
@@ -193,7 +193,7 @@ public class AgentConfig
     /// <summary>超大工具结果落盘为句柄（上下文只放预览 + spill:// 句柄，模型用 spill(action=read|grep) 按需读取/搜索；默认开）。</summary>
     public bool SpillLargeToolResults { get; set; } = true;
 
-    /// <summary>大结果落盘目录；空=默认 %APPDATA%\LitSSH\spills。</summary>
+    /// <summary>大结果落盘目录；空=默认 &lt;数据目录&gt;\spills。</summary>
     public string SpillDir { get; set; } = string.Empty;
 
     /// <summary>落盘结果保留天数（启动时清理更早的；0=不清理）。</summary>
@@ -265,6 +265,18 @@ public class AgentConfig
 
     /// <summary>job 状态轮询最大退避间隔秒数（默认 5，1-60，且不小于最小值）。</summary>
     public int JobPollMaxSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// job 等待期间，连续多少次轮询「进度与日志均无变化」判定为停滞并提前返回 partial（默认 8，0=关闭停滞检测）。
+    /// 用于避免下载/常驻服务等无退出信号场景让 AI 傻等到墙钟超时；提前返回不自动取消，任务仍在后台。
+    /// </summary>
+    public int JobStallPolls { get; set; } = 8;
+
+    /// <summary>
+    /// job 等待期间，即使日志仍在增长，连续多少次轮询仍未进入终态也提前返回 partial（默认 60，0=关闭耐心上限）。
+    /// 防止"日志一直写但永无结束信号"的任务无限占用等待；阈值按轮询间隔折算，默认约 2~5 分钟。
+    /// </summary>
+    public int JobPatientPolls { get; set; } = 60;
 
     public LocalTerminalConfig LocalTerminal { get; set; } = new();
 }
@@ -540,6 +552,12 @@ public class AgentWorkLogConfig
 
     /// <summary>记录纯只读调查（默认关闭；开启后只读任务也会生成「调查」条目）。</summary>
     public bool IncludeReadOnly { get; set; }
+
+    /// <summary>
+    /// 终端 AI 助手是否可调用 ops_change_note 补充变更理由/回滚（默认开启）。
+    /// 关闭时终端助手只保留宿主自动工作日志（C 层），不注册该工具。
+    /// </summary>
+    public bool TerminalChangeNotes { get; set; } = true;
 }
 
 /// <summary>

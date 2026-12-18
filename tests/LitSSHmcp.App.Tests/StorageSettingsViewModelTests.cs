@@ -44,7 +44,7 @@ public class StorageSettingsViewModelTests : IDisposable
         var vm = CreateVm(new AgentConfig { WorkspaceDir = ws });
         await vm.RefreshAsync();
 
-        Assert.Equal(18, vm.Stats.Count);
+        Assert.Equal(20, vm.Stats.Count);
         Assert.Equal(10, vm.Stats.Single(s => s.Name.Contains("config.json")).Bytes);
         Assert.Equal(5, vm.Stats.Single(s => s.Name.Contains("http-socks-proxy.json")).Bytes);
         Assert.Equal(7, vm.Stats.Single(s => s.Name.Contains("dns-server.json")).Bytes);
@@ -56,6 +56,26 @@ public class StorageSettingsViewModelTests : IDisposable
         Assert.Equal(90, vm.Stats.Single(s => s.Name.Contains("桌面宠物素材")).Bytes);
         Assert.Equal(20, vm.Stats.Single(s => s.Name.Contains("terminal-logs")).Bytes);
         Assert.Equal(491, vm.Stats.Single(s => s.Name.Contains("数据目录合计")).Bytes);
+    }
+
+    [Fact]
+    public async Task Refresh_lists_ops_document_dirs_under_workspace()
+    {
+        var ws = Path.Combine(_root, "ws2");
+        Directory.CreateDirectory(Path.Combine(ws, "worklogs", "2026"));
+        Directory.CreateDirectory(Path.Combine(ws, "ops-changes"));
+        await File.WriteAllBytesAsync(Path.Combine(ws, "worklogs", "2026", "2026-12-16.md"), new byte[33]);
+        await File.WriteAllBytesAsync(Path.Combine(ws, "ops-changes", "2026-12-16.md"), new byte[21]);
+
+        var vm = CreateVm(new AgentConfig { WorkspaceDir = ws });
+        await vm.RefreshAsync();
+
+        var log = vm.Stats.Single(s => s.Name.Contains("运维工作日志"));
+        Assert.Equal(33, log.Bytes);
+        Assert.Equal(Path.Combine(ws, "worklogs"), log.Path);
+        var change = vm.Stats.Single(s => s.Name.Contains("变更说明"));
+        Assert.Equal(21, change.Bytes);
+        Assert.Equal(Path.Combine(ws, "ops-changes"), change.Path);
     }
 
     [Fact]

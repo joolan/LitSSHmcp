@@ -1778,17 +1778,24 @@ public partial class AgentViewModel : INotifyPropertyChanged, IAsyncDisposable
             var assetGraph = await assetGraphTask;
             var ownerUserId = string.IsNullOrWhiteSpace(_sessionOwnerUserId) ? "local" : _sessionOwnerUserId!;
             var workingMemoryJson = await memoryTask;
+            // 装配含工具包装/提示词构建/记忆库初始化等同步 CPU/IO：放到后台线程执行，
+            // 避免在 UI 线程上 await 续体时阻塞界面（切会话/首开时表现为卡顿）。
+            var provider = SelectedProvider;
+            var agentPrompt = SelectedAgent?.ToPromptContext();
+            var activeSkills = _skills.ActiveIdsOrNull;
+            var planMode = _planMode;
+            var enabledMcpIds = _sessionMcpSubset;
             using (PerfLog.Scope("agent.runtime.start", () => $"session={ctx.SessionId}"))
             {
-                ctx.Runtime = await AgentRuntime.StartAsync(_agentConfig, SelectedProvider, _bundledSkillsDir, history,
+                ctx.Runtime = await Task.Run(() => AgentRuntime.StartAsync(_agentConfig, provider!, _bundledSkillsDir, history,
                     items => UpdatePlanFor(ctx, items),
-                    _skills.ActiveIdsOrNull, _planMode, SelectedAgent?.ToPromptContext(),
+                    activeSkills, planMode, agentPrompt,
                     ct: ct,
                     extraTools: localTools, assetGraph: assetGraph,
                     sessionWorkspaceDir: string.IsNullOrWhiteSpace(ctx.WorkspaceDir) ? null : ctx.WorkspaceDir,
-                    ownerUserId: ownerUserId, enabledMcpIds: _sessionMcpSubset,
+                    ownerUserId: ownerUserId, enabledMcpIds: enabledMcpIds,
                     sessionId: ctx.SessionId > 0 ? ctx.SessionId : null, fleetPlanStore: FleetPlanStore, toolLimitContinuation: (used, limit, ct) => RequestToolLimitApprovalAsync(ctx, used, limit, ct), workingMemoryJson: workingMemoryJson,
-                    shareBuiltinHost: true, configGeneration: _poolVersion);
+                    shareBuiltinHost: true, configGeneration: _poolVersion), ct);
             }
             ctx.RuntimeVersion = _poolVersion;
             ctx.Runtime.SteeringProvider = _ =>

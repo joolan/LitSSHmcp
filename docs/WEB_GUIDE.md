@@ -21,11 +21,11 @@ dotnet publish src/LitSSHmcp.Web -c Release -r win-x64 --self-contained -o publi
 
 - HTTP 默认**只绑定本机回环**；跨机访问请显式设置 `ASPNETCORE_URLS`（如 `http://0.0.0.0:5000`），并注意 [HTTP 明文风险](SECURITY.md)。
 - 配置了 `web.https`（PFX 证书）时自动追加 HTTPS 监听（默认端口 7443，**绑定所有网卡**，见 [Web 助手安全](SECURITY.md)）。
-- **Web 会话工作区根**默认 `%APPDATA%\LitSSH\jobs`；可在 `config.json` 用 `web.jobsRoot`（**绝对路径**）调整，**重启 Web 后生效**。会话目录为 `<根>\<用户Id>\s<会话Id>`，文件浏览 / 下载仍强制约束在该根之下；会话删除即清理目录，**孤儿目录**（删除失败 / 会话被保留策略剪除后残留）按 `agent.orphanSessionDirRetentionDays`（默认 30，0=关闭）在启动时清扫。
+- **Web 会话工作区根**默认 `<数据目录>\jobs`（默认 `%APPDATA%\LitSSH\jobs`）；App「设置 → 安全设置」只读展示实际生效路径，不再提供编辑框（旧配置保留 `web.jobsRoot` 绝对路径覆盖时显示该值；整体迁移/外置请修改数据目录，**重启 Web 后生效**）。会话目录为 `<根>\<用户Id>\s<会话Id>`，文件浏览 / 下载仍强制约束在该根之下；会话删除即清理目录，**孤儿目录**（删除失败 / 会话被保留策略剪除后残留）按 `agent.orphanSessionDirRetentionDays`（默认 30，0=关闭）在启动时清扫。历史手设的 `web.jobsRoot` 在数据目录升级时会自动复制到 `<数据目录>\jobs` 并清空该字段。
 
 ## 账号管理
 
-Web 使用**独立账号库** `%APPDATA%\LitSSH\web.db`——**没有内置默认账号**，用命令行创建 / 查看（密码只经环境变量传递，不进命令行历史与进程列表）：
+Web 使用**独立账号库** `<数据目录>\web.db`（默认 `%APPDATA%\LitSSH\web.db`，修改数据目录后跟随）——**没有内置默认账号**，用命令行创建 / 查看（密码只经环境变量传递，不进命令行历史与进程列表）：
 
 ```powershell
 # 创建账号（首个账号自动为 admin，之后默认 user；密码 ≥8 位，建议用 --role 显式指定）

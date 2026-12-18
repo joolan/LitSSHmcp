@@ -216,6 +216,53 @@ public class WorkLogStoreTests : IDisposable
         Assert.Equal(Path.Combine(Path.GetFullPath(_workspace), WorkLogStore.DirName), store.RootDir);
     }
 
+    [Fact]
+    public async Task Terminal_scope_label_and_session_id_are_persisted()
+    {
+        var config = new AgentWorkLogConfig { Enabled = true, Dir = Path.Combine(_root, "terminal-logs") };
+        var store = WorkLogStore.TryCreate(config, _workspace, null, scopeByOwner: false,
+            scopeLabel: "ssh:web01/生产网关", fixedSessionId: "terminal-web01-term-2")!;
+
+        var turn = store.BeginTurn("重启 nginx");
+        turn.Succeeded = true;
+        turn.Calls.Add(Call("terminal_exec"));
+        var path = await store.AppendTurnAsync(turn);
+        var text = await File.ReadAllTextAsync(path!);
+
+        Assert.Contains("ssh:web01/生产网关", text);
+        Assert.Contains("terminal-web01-term-2", text);
+        // 首行标题包含服务器标签，便于多机/同机多终端区分
+        Assert.StartsWith("# ", text);
+        Assert.Contains($"## {DateTime.Now:HH:mm:ss} · ssh:web01/生产网关", text);
+    }
+
+    [Fact]
+    public async Task Custom_text_redactor_is_applied_after_secret_redactor()
+    {
+        var config = new AgentWorkLogConfig { Enabled = true, Dir = Path.Combine(_root, "redactor-logs") };
+        var store = WorkLogStore.TryCreate(config, _workspace, null, scopeByOwner: false,
+            textRedactor: text => text.Replace("SERVER_SECRET", "******", StringComparison.Ordinal))!;
+        var call = new WorkLogToolCall("terminal_exec",
+            new Dictionary<string, object?> { ["command"] = "echo SERVER_SECRET" },
+            true, false, true, 10, "ok");
+
+        var path = await store.AppendTurnAsync(Turn(calls: call));
+        var text = await File.ReadAllTextAsync(path!);
+
+        Assert.DoesNotContain("SERVER_SECRET", text);
+        Assert.Contains("******", text);
+    }
+
+    [Fact]
+    public void Legacy_create_call_is_unchanged_without_new_params()
+    {
+        var config = new AgentWorkLogConfig { Enabled = true, Dir = Path.Combine(_root, "legacy-logs") };
+        var store = WorkLogStore.TryCreate(config, _workspace, null, scopeByOwner: false)!;
+        var turn = store.BeginTurn("legacy");
+        // 未传 fixedSessionId 时保持原有 AmbientSessionId 归因（可能为 null）
+        Assert.Equal(LitSSHmcp.Core.Services.Storage.LocalAudit.AmbientSessionId, turn.SessionId);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { /* ignore */ }

@@ -25,10 +25,11 @@ public static class WorkspaceTools
     internal const int MaxReadBytes = 200_000;
     private const int MaxWriteChars = 200_000;
 
+    /// <summary>共享工作区根：显式配置优先，否则跟随统一数据目录（<c>&lt;dataDir&gt;\workspace</c>）。</summary>
     public static string ResolveDir(string? configured) =>
         !string.IsNullOrWhiteSpace(configured)
             ? configured!
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "LitSSH");
+            : ConfigPaths.WorkspaceDir;
 
     /// <param name="workspaceDir">主根：会话工作目录（已分配）或共享工作区（未分配=现状）。</param>
     /// <param name="sharedDir">共享工作区根；与 <paramref name="workspaceDir"/> 相同或空 = 单根模式（行为与既往一致）。</param>

@@ -12,10 +12,12 @@ public partial class BackupPlanEditWindow : FluentWindow
     private readonly BackupPlanConfig _plan;
     private readonly bool _isNew;
     private readonly List<BackupItemOption> _itemOptions;
+    private readonly string _dataDir;
 
     public BackupPlanEditWindow(BackupPlanConfig? plan, AppConfig config, string dataDir)
     {
         InitializeComponent();
+        _dataDir = dataDir;
         _isNew = plan is null;
         _plan = plan?.Clone() ?? new BackupPlanConfig();
         TitleBarControl.Title = _isNew ? "新建备份计划" : "编辑备份计划";
@@ -78,6 +80,11 @@ public partial class BackupPlanEditWindow : FluentWindow
         if (target.Length == 0)
         {
             ErrorText.Text = "请选择本地备份目录。";
+            return;
+        }
+        if (!BackupTargetPolicy.TryValidate(_dataDir, target, out var targetError))
+        {
+            ErrorText.Text = targetError;
             return;
         }
         var selected = _itemOptions.Where(item => item.IsSelected).Select(item => item.Id).ToArray();

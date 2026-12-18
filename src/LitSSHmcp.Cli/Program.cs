@@ -21,6 +21,13 @@ class Program
 
         var command = args[0].ToLower();
 
+        if (!DataRootStartupGuard.TryEnsureReady(out var dataRootBlock))
+        {
+            Console.Error.WriteLine(dataRootBlock);
+            DataRootLog.Log("[CLI] " + dataRootBlock);
+            return 2;
+        }
+
         switch (command)
         {
             case "list":

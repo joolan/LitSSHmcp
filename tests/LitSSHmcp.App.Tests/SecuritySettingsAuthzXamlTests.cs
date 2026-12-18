@@ -50,13 +50,15 @@ public class SecuritySettingsAuthzXamlTests
     }
 
     [Fact]
-    public void Web_jobs_root_has_visual_editor()
+    public void Web_jobs_root_is_read_only_derived_display()
     {
         var source = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "LitSSHmcp.App", "Views", "SecuritySettingsView.xaml"));
 
         Assert.Contains("Web 会话工作区根", source);
-        Assert.Contains("Binding WebJobsRoot", source);
-        Assert.Contains("OnResetWebJobsRoot", source);
+        Assert.Contains("Binding WebJobsRoot, Mode=OneWay", source);
+        Assert.Contains("IsReadOnly=\"True\"", source);
+        Assert.DoesNotContain("OnResetWebJobsRoot", source);
+        Assert.DoesNotContain("Binding WebJobsRoot, UpdateSourceTrigger=PropertyChanged", source);
     }
 
     private static string FindRepoRoot()

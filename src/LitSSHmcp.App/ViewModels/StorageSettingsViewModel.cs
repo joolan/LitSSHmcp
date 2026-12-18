@@ -12,7 +12,7 @@ namespace LitSSHmcp.App.ViewModels;
 /// 本机数据目录维护：统计各存储占用，清理 Memory 历史、过期 spill 与孤儿会话目录。
 /// 只处理本机 AppData；Web/MCP 各自的运行目录仍按各自配置管理。
 /// </summary>
-public class StorageSettingsViewModel : INotifyPropertyChanged, IConfigReloadable
+public partial class StorageSettingsViewModel : INotifyPropertyChanged, IConfigReloadable
 {
     private readonly IConfigService _configService;
     private readonly string _dataDir;
@@ -80,7 +80,7 @@ public class StorageSettingsViewModel : INotifyPropertyChanged, IConfigReloadabl
                 Stat("快照 snapshots.db", Path.Combine(_dataDir, "snapshots.db"), includeSidecars: true),
                 Stat("通知中心 notifications.json", Path.Combine(_dataDir, "notifications.json")), Stat("通知投递 notifications.db", Path.Combine(_dataDir, "notifications.db"), includeSidecars: true),
                 Stat("大结果 spill", spillDir),
-                Stat("工作区 jobs", jobsDir),
+                Stat("工作区 jobs", jobsDir), Stat("运维工作日志 worklogs", Services.Backup.BackupItemCatalog.ResolveOpsDocDir(config, WorkLogStore.DirName)), Stat("变更说明 ops-changes", Services.Backup.BackupItemCatalog.ResolveOpsDocDir(config, OpsChangeNoteStore.DirName)),
                 Stat("日志", Path.Combine(_dataDir, "logs")), Stat("终端会话日志 terminal-logs", Path.Combine(_dataDir, "terminal-logs")),
                 Stat("技能", Path.Combine(_dataDir, "skills")),
                 Stat("加密文件柜", Path.Combine(_dataDir, "vaults")),

@@ -27,6 +27,11 @@ public static class MemoryAssetBackfiller
     public static async Task<AssetBackfillReport> RunAsync(IAgentMemoryStore store, string? assetGraph,
         CancellationToken ct = default)
     {
+        // 先查待回填项：全部已判定时直接返回，避免每次装配都全表扫描 agent_messages 提取会话线索。
+        var items = await store.ListRawForAttributionAsync(BatchSize, ct);
+        if (items.Count == 0)
+            return new AssetBackfillReport(0, 0, 0, 0);
+
         var resolver = AssetIdResolver.FromPrompt(assetGraph);
         var hints = await store.ListSessionServerHintsAsync(ct);
         var bySession = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -41,10 +46,10 @@ public static class MemoryAssetBackfiller
                 list.Add(asset);
         }
 
-        var items = await store.ListRawForAttributionAsync(BatchSize, ct);
         var attributed = 0;
         var multi = 0;
         var unknown = 0;
+        var updates = new List<RawAttributionUpdate>(items.Count);
         foreach (var item in items)
         {
             ct.ThrowIfCancellationRequested();
@@ -60,20 +65,22 @@ public static class MemoryAssetBackfiller
 
             if (found.Count == 1)
             {
-                await store.SetRawAttributionAsync(item.Id, found[0], "attributed", ct);
+                updates.Add(new RawAttributionUpdate(item.Id, found[0], "attributed"));
                 attributed++;
             }
             else if (found.Count > 1)
             {
-                await store.SetRawAttributionAsync(item.Id, string.Join(",", found), "multi", ct);
+                updates.Add(new RawAttributionUpdate(item.Id, string.Join(",", found), "multi"));
                 multi++;
             }
             else
             {
-                await store.SetRawAttributionAsync(item.Id, string.Empty, "unknown", ct);
+                updates.Add(new RawAttributionUpdate(item.Id, string.Empty, "unknown"));
                 unknown++;
             }
         }
+        // 单连接单事务批量回填：逐条提交每条都要等 SQLite 落盘（上千条会变成分钟级）。
+        await store.SetRawAttributionsAsync(updates, ct);
         return new AssetBackfillReport(items.Count, attributed, multi, unknown);
     }
 

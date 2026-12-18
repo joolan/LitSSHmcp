@@ -1,6 +1,22 @@
 # 配置参考
 
-配置文件位置：`%APPDATA%\LitSSH\config.json`
+配置文件位置：`%APPDATA%\LitSSH\config.json`（默认数据目录）。若在 App「设置 → 存储维护 → 存储统计」修改过数据目录，则位于 `<数据目录>\config.json`；数据目录按 `LITSSH_DATA_DIR` 环境变量 > `%APPDATA%\LitSSH\data-root.json` 锚点 > 默认 `%APPDATA%\LitSSH` 解析，下文所有 `%APPDATA%\LitSSH\...` 路径同理跟随数据目录（迁移时仅重写命中旧目录前缀的 `agent.skillsDir/workspaceDir/spillDir/workLog.dir` 与 `web.jobsRoot`，并**清空这 5 个旧覆盖字段**，使其跟随新数据目录默认布局；外部非覆盖字段保持不变）。
+
+**目录类字段默认布局（留空即跟随数据目录）**：
+
+| 字段 | 留空默认 | 说明 |
+|---|---|---|
+| `agent.workspaceDir` | `<数据目录>\workspace` | 共享工作区根（旧默认 `我的文档\LitSSH`，升级时自动复制迁入并保留旧目录） |
+| `agent.skillsDir` | `<数据目录>\skills` | 技能根目录（首次自动复制随包 `skills/`） |
+| `agent.spillDir` | `<数据目录>\spills` | 大工具结果落盘目录 |
+| `agent.workLog.dir` | `<工作区>\worklogs` | 桌面工作日志目录 |
+| `web.jobsRoot` | `<数据目录>\jobs` | Web 会话工作区根（仅接受绝对路径） |
+
+- **设置页只读展示**：上述 5 个字段在 App 设置页不再提供编辑框——「AI 助手设置」与「安全设置」直接只读显示实际生效路径（字段为空显示 `<数据目录>` 默认布局；旧配置保留覆盖值或「暂不迁移」时显示该覆盖值），保存设置不会回写这些字段。需要整体外置/迁移数据时请修改数据目录（`LITSSH_DATA_DIR` 可临时覆盖），不要手工在 `config.json` 填这 5 个字段。
+- **旧显式覆盖收编**：历史上的非空 5 字段在首次升级（或数据目录迁移）时被复制到新数据目录对应位置并清空字段；源为文件/不可读、目标已存在非空、多源同目标或嵌套目标冲突会阻断升级且不改配置。若选择「暂不迁移」，会把 `agent.workspaceDir` 显式指回旧工作区。
+- **旧备份恢复归一化**：恢复到数据目录且备份含 `config` 项时，自动清空恢复出的 5 个覆盖字段（跟随当前数据目录）；恢复到其他指定目录不受影响。
+- **备份目标限制**：定时备份的目标目录不能与数据目录相同、位于数据目录内部或包含数据目录；保存计划与运行前都会校验。
+- **目标目录非空时的迁移模式（`pending.mode`）**：默认 `Copy`（目标必须为空/不存在）；`Overwrite` 先将目标现有内容移到同级 `<目标>.litssh-replaced-<id>` 备份目录再完整复制；`Relink` 不复制旧数据、保留目标现有文件，只切换数据目录指针并用 `old→target` 映射及 `\workspace\jobs\` 结构重定位目标 `config.json` 覆盖字段与 `agent.db` 的 `agent_sessions.WorkspaceDir`（要求目标含 `config.json`；指向目标外的旧目录覆盖字段会清空）。设置页保存非空目标时选择，启动迁移失败时也可切换模式重试。
 
 > 局域网 HTTP / SOCKS5 代理使用独立文件 `%APPDATA%\LitSSH\http-socks-proxy.json`（监听、账号 PBKDF2 哈希、客户端/IP 与域名白黑名单、目标策略、认证失败限速、上游代理；上游密码以 DPAPI 保护），不参与 `config.json` 的合并/冲突流程；该文件已纳入存储维护统计和定时备份项目。
 >

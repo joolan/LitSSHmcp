@@ -130,7 +130,7 @@ public class SecuritySettingsViewModel : INotifyPropertyChanged, IConfigReloadab
     /// <summary>允许下发 Web 的外部连接器（来自 agent.mcpServers 非内置条目）。</summary>
     public ObservableCollection<WebConnectorOption> WebConnectors { get; } = new();
 
-    /// <summary>Web 会话工作区根（config.web.jobsRoot；空=默认 %APPDATA%\LitSSH\jobs，重启 Web 生效）。</summary>
+    /// <summary>Web 会话工作区根只读展示（实际生效路径：显式 web.jobsRoot 优先，否则 &lt;数据目录&gt;\jobs）。</summary>
     public string WebJobsRoot { get => _webJobsRoot; set => Set(ref _webJobsRoot, value); }
 
     public string StatusMessage
@@ -220,7 +220,7 @@ public class SecuritySettingsViewModel : INotifyPropertyChanged, IConfigReloadab
             foreach (var row in ToWebConnectorRows(config.Agent?.McpServers, authz.WebConnectors))
                 WebConnectors.Add(row);
 
-            WebJobsRoot = config.Web?.JobsRoot ?? string.Empty;
+            WebJobsRoot = ConfigPaths.EffectiveJobsDir(config.Web?.JobsRoot);
 
             StatusMessage = "已加载当前安全配置";
         }
@@ -324,8 +324,8 @@ public class SecuritySettingsViewModel : INotifyPropertyChanged, IConfigReloadab
             s.Authorization.Users = ToRules(AuthzRules);
             s.Authorization.WebConnectors = ToWebConnectorIds(WebConnectors);
 
+            // web.jobsRoot 在安全设置页已改为只读展示，保存时不回写：保持原值（通常为空跟随数据目录）。
             config.Web ??= new WebHostConfig();
-            config.Web.JobsRoot = WebJobsRoot?.Trim() ?? string.Empty;
 
             await _configService.SaveConfigAsync(config);
             StatusMessage = "已保存 (过滤器/限流规则无需重启即刻生效)";

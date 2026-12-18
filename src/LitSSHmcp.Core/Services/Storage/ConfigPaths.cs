@@ -5,7 +5,57 @@ namespace LitSSHmcp.Core.Services.Storage;
 /// </summary>
 public static class ConfigPaths
 {
-    public static string AppDataDir { get; } = Initialize();
+    /// <summary>统一解析后的数据目录解析结果（env &gt; 锚点 &gt; 默认）；启动门卫据此 fail-closed。</summary>
+    public static DataRootResolution Resolution { get; } = Initialize();
+
+    /// <summary>固定位于 %APPDATA%\LitSSH\data-root.json 的数据目录锚点文件（不随数据目录移动）。</summary>
+    public static string AnchorFile => DataRootStore.DefaultAnchorPath;
+
+    public static string AppDataDir => Resolution.DataDir;
+
+    /// <summary>共享工作区根（旧的默认「我的文档\LitSSH」改为数据目录下 <c>workspace</c>）。</summary>
+    public static string WorkspaceDir => Path.Combine(AppDataDir, "workspace");
+
+    /// <summary>技能根目录（默认稳定目录）。</summary>
+    public static string SkillsDir => Path.Combine(AppDataDir, "skills");
+
+    /// <summary>大结果 spill 目录。</summary>
+    public static string SpillsDir => Path.Combine(AppDataDir, "spills");
+
+    /// <summary>Web 会话工作区根。</summary>
+    public static string JobsDir => Path.Combine(AppDataDir, "jobs");
+
+    /// <summary>显式配置值优先，否则回退数据目录默认位置（设置页只读展示实际生效路径；常规情况下 5 个覆盖字段为空）。</summary>
+    public static string EffectiveWorkspaceDir(string? configured) => ResolveOverride(configured, WorkspaceDir);
+
+    /// <summary>实际生效的技能根目录（空=数据目录下 <c>skills</c>）。</summary>
+    public static string EffectiveSkillsDir(string? configured) => ResolveOverride(configured, SkillsDir);
+
+    /// <summary>实际生效的 spill 落盘目录（空=数据目录下 <c>spills</c>）。</summary>
+    public static string EffectiveSpillsDir(string? configured) => ResolveOverride(configured, SpillsDir);
+
+    /// <summary>实际生效的 Web 会话工作区根（空=数据目录下 <c>jobs</c>）。</summary>
+    public static string EffectiveJobsDir(string? configured) => ResolveOverride(configured, JobsDir);
+
+    /// <summary>实际生效的工作日志目录（空=&lt;workspace&gt;\worklogs；相对路径沿用相对工作区根的旧行为）。</summary>
+    public static string EffectiveWorkLogDir(string? configured, string? workspaceConfigured = null)
+    {
+        var workspace = EffectiveWorkspaceDir(workspaceConfigured);
+        var raw = configured?.Trim();
+        if (string.IsNullOrEmpty(raw))
+            return Path.Combine(workspace, "worklogs");
+        return Path.IsPathRooted(raw) ? raw : Path.Combine(workspace, raw);
+    }
+
+    private static string ResolveOverride(string? configured, string fallback)
+    {
+        var value = configured?.Trim();
+        return string.IsNullOrEmpty(value) ? fallback : value;
+    }
+
+    /// <summary>升级前的旧默认共享工作区（<c>我的文档\LitSSH</c>）；首次升级时自动收编到 <see cref="WorkspaceDir"/>。</summary>
+    public static string LegacyWorkspaceDir =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "LitSSH");
 
     public static string ConfigFile => Path.Combine(AppDataDir, "config.json");
 
@@ -51,15 +101,25 @@ public static class ConfigPaths
 
     public static string LogsDir => Path.Combine(AppDataDir, "logs");
 
-    private static string Initialize()
+    private static DataRootResolution Initialize()
     {
-        // 允许用环境变量覆盖数据目录(便于测试隔离 / 便携部署)；默认 %APPDATA%\LitSSH。
-        var overrideDir = Environment.GetEnvironmentVariable("LITSSH_DATA_DIR");
-        var dir = !string.IsNullOrWhiteSpace(overrideDir)
-            ? overrideDir!
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LitSSH");
+        // 允许用环境变量覆盖数据目录(便于测试隔离 / 便携部署)；其次读锚点文件；默认 %APPDATA%\LitSSH。
+        var resolution = DataRootResolver.Resolve();
+        if (resolution.Status != DataRootStartupStatus.Ok)
+            return resolution;
 
-        Directory.CreateDirectory(dir);
-        return dir;
+        try
+        {
+            Directory.CreateDirectory(resolution.DataDir);
+            return resolution;
+        }
+        catch (Exception ex)
+        {
+            return resolution with
+            {
+                Status = DataRootStartupStatus.Error,
+                ErrorMessage = $"无法创建数据目录 {resolution.DataDir}：{ex.Message}"
+            };
+        }
     }
 }

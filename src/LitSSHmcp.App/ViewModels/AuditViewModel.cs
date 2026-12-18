@@ -200,13 +200,23 @@ public class AuditViewModel : INotifyPropertyChanged
             }
 
             var result = await _audit.VerifyChainAsync();
-            StatusMessage = result.Ok
-                ? result.WeakUnkeyed > 0
-                    ? $"审计完整性校验: 通过（{result.Checked} 条，其中 {result.WeakUnkeyed} 条为历史弱签名）"
-                    : $"审计完整性校验: 通过（{result.Checked} 条链记录）"
-                : result.MissingKey
+            if (result.Ok)
+            {
+                var warnings = new List<string>();
+                if (result.WeakUnkeyed > 0)
+                    warnings.Add($"{result.WeakUnkeyed} 条历史弱签名");
+                if (result.LegacyFormatRows > 0)
+                    warnings.Add($"{result.LegacyFormatRows} 条历史旧版客户端旧格式");
+                StatusMessage = warnings.Count > 0
+                    ? $"审计完整性校验: 通过（{result.Checked} 条，含 {string.Join("、", warnings)}）"
+                    : $"审计完整性校验: 通过（{result.Checked} 条链记录）";
+            }
+            else
+            {
+                StatusMessage = result.MissingKey
                     ? $"审计完整性校验: 无法完成 — {result.Message}"
                     : $"审计完整性校验: 失败！首个异常 Seq={result.FirstBadSeq}：{result.Message}";
+            }
             return result;
         }
         catch (Exception ex)

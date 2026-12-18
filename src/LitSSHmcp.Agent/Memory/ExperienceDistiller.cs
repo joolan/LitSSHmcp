@@ -24,24 +24,23 @@ public static class ExperienceDistiller
         CancellationToken ct = default)
     {
         var incidents = await store.ListIncidentsAsync(null, "resolved", BatchSize, ct);
-        var created = 0;
-        var skipped = 0;
+        var pending = new List<ExperienceDraftInsert>(incidents.Count);
         foreach (var incident in incidents)
         {
             ct.ThrowIfCancellationRequested();
             var content = BuildContent(incident);
             if (content is null)
-            {
-                skipped++;
                 continue;
-            }
             var dedupeKey = $"incident:{incident.Id}";
-            var id = await store.AddDraftAsync("task", BuildKey(incident), content, incident.AssetIds,
-                dedupeKey, Math.Clamp(incident.Confidence, 0.3, 0.9), dedupeKey, ct);
-            if (id is null) skipped++;
-            else created++;
+            pending.Add(new ExperienceDraftInsert(
+                "task", BuildKey(incident), content, incident.AssetIds,
+                dedupeKey, Math.Clamp(incident.Confidence, 0.3, 0.9), dedupeKey));
         }
-        return new ExperienceDistillReport(incidents.Count, created, skipped);
+
+        // 单连接单事务批量写入：原实现每条草稿各开一次连接/提交（本地实测 61 条约 2~5 秒），
+        // 且每次装配 Runtime 都会重跑；批量后稳态（草稿已存在）只执行一次 INSERT OR IGNORE 批次。
+        var created = await store.AddDraftsAsync(pending, ct);
+        return new ExperienceDistillReport(incidents.Count, created, incidents.Count - created);
     }
 
     /// <summary>至少要有「现象 + 根因/处置」两段才有复用价值，否则跳过。</summary>

@@ -19,6 +19,15 @@ Environment.SetEnvironmentVariable(HostEnv.AuthzMode, HostEnv.Enforce);
 // 宿主退出时回收 MCP/终端等子进程，避免 Web 重启后残留。
 LitSSHmcp.Core.Services.Security.ProcessJob.EnsureKillOnClose();
 
+// 数据目录 fail-closed：锚点损坏/待迁移时拒绝启动（不静默创建空 config 或写旧目录）。
+if (!DataRootStartupGuard.TryEnsureReady(out var dataRootBlock))
+{
+    var message = "[LitSSH Web] 无法启动：" + dataRootBlock;
+    Console.Error.WriteLine(message);
+    DataRootLog.Log(message);
+    return 1;
+}
+
 // 账号管理命令行（M3-1 账号体系 / §3.2）：--create-user <用户名> [--role …]（密码走 LITSSH_NEW_PASSWORD
 // 环境变量）、--list-users；未命中则继续起 Web 服务（其余参数照常透传给宿主）。
 if (await WebBootstrap.RunCliAsync(args) is { } cliExitCode)

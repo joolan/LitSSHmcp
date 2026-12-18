@@ -58,7 +58,7 @@ MCP 服务器代码注册 **44 个工具**，按用途分为 15 组；其中 `mc
 - 强调易混点：`ssh_test_connection`=SSH 连通性，`datasource_test_connection`=数据库/Redis 连通性；`ssh_execute_command`=Shell，`sql_query/sql_execute`=通用数据库 SQL（`mysql_*` / `postgres_*` 为兼容别名），`redis_read/redis_execute`=Redis 命令（写操作需桌面审批）；
 - 敏感命令/SQL 会弹确认（桌面 + CLI 双通道），超时（默认 45s）返回 `status: "approval_timeout"`、拒绝返回 `"rejected"`、通道不可用返回 `"approval_unavailable"`；都不要重试轰炸。
 
-**运行前提**：配置文件 `%APPDATA%\LitSSH\config.json`（本 App 中维护的服务器/数据源/安全策略）；命令与 SQL 审计写入 `%APPDATA%\LitSSH\audit.db`；日志在 `%APPDATA%\LitSSH\logs`。
+**运行前提**：配置文件 `config.json`（本 App 中维护的服务器/数据源/安全策略）、审计库 `audit.db` 与 `logs` 均位于当前**数据目录**（默认 `%APPDATA%\LitSSH`，例如默认 `%APPDATA%\LitSSH\config.json` / `audit.db` / `logs`；若在 App「设置 → 存储维护 → 存储统计」修改过数据目录，则整体跟随 `<数据目录>`，锚点 `%APPDATA%\LitSSH\data-root.json` 自动定位）。
 
 ### 工具分组（按部署裁剪）
 
@@ -198,7 +198,7 @@ MCP 服务器代码注册 **44 个工具**，按用途分为 15 组；其中 `mc
 - **只读模式**（`agent.readOnly`）除 `ReadOnly=true` 的工具外，额外放行 `ssh_snapshot_refresh` / `topology_discover` 这类**只写本地缓存、远端仅执行固定只读命令**的安全探测；任意命令（`ssh_execute_*`）、服务/Docker 变更、上传下载等仍被隐藏；
 - 工具名遵循「工具命名约定」（`<域>_<动作>[_<对象>]`）；
 - 任何工具的入参、出参都**不包含密码**；
-- 所有操作都会写入本机审计库 `%APPDATA%\LitSSH\audit.db`（既是**操作日志**也是**审计日志**）：命令/SQL 执行、审批与拦截、只读探测（连接测试/列目录）、列表元数据（列服务器/数据源/拓扑）、文件传输。每条记录带 `sessionId`（哪个客户端/哪次连接）、`tool`（哪个 MCP 工具产生）、`category`（`exec`/`gate`/`probe`/`meta`/`transfer`）与 `decision`（Gate 类的审批决策：`manual-approved`/`manual-rejected`/`auto-approve`/`auto-reject`/`timeout`/`unavailable`/`blocked`），这些字段都**参与哈希链防篡改**（改动会导致完整性校验失败）；当前会话 ID 可用 `mcp_self_check` 查看，历史工具支持 `sessionId` / `tool` / `category` 过滤；MCP 运行日志在 `%APPDATA%\LitSSH\logs`。
+- 所有操作都会写入本机审计库 `<数据目录>\audit.db`（默认 `%APPDATA%\LitSSH\audit.db`；既是**操作日志**也是**审计日志**）：命令/SQL 执行、审批与拦截、只读探测（连接测试/列目录）、列表元数据（列服务器/数据源/拓扑）、文件传输。每条记录带 `sessionId`（哪个客户端/哪次连接）、`tool`（哪个 MCP 工具产生）、`category`（`exec`/`gate`/`probe`/`meta`/`transfer`）与 `decision`（Gate 类的审批决策：`manual-approved`/`manual-rejected`/`auto-approve`/`auto-reject`/`timeout`/`unavailable`/`blocked`），这些字段都**参与哈希链防篡改**（改动会导致完整性校验失败）；当前会话 ID 可用 `mcp_self_check` 查看，历史工具支持 `sessionId` / `tool` / `category` 过滤；MCP 运行日志在 `%APPDATA%\LitSSH\logs`。
 
 ## SSH 服务器组（ssh）
 
@@ -223,7 +223,7 @@ MCP 服务器代码注册 **44 个工具**，按用途分为 15 组；其中 `mc
   - `data`：`{ view, collectorVersion, elevated, sections }`，`sections` 按采集维度分组：`resource`（资源态势：负载/内存/磁盘/CPU/OS/内核/主机名/IP + **阈值告警 `warnings`/`riskLevel`**（内存/swap/磁盘/负载）+ **`topByCpu`/`topByMemory`** top 进程 含 pid/用户/CPU%/内存%/RSS/命令行）、`portmap`（端口↔进程↔用户↔服务三元组 + **程序路径 `exe`** + **完整启动命令行 `cmdline`**，含 TCP/UDP、双栈；Unix socket 分 `unixSockets`(系统级) 与 `unixSocketsDesktop`(桌面/用户会话，默认折叠)）、`docker`（守护进程概览：版本/容器与镜像数/存储驱动 + 容器清单 名称/镜像/状态/端口 + 运行容器资源 CPU/内存/网络/块IO/PIDs；未装 docker 为 `skipped`）、`nginx_tls`（**完整有效配置 `effectiveConfig`（`nginx -T` 展开 include）+ 域名列表 `domains`（每个域名是否 `ssl`、监听端口、关联证书到期/SAN）+ 站点/证书明细**）、`systemd`（单元健康聚合/失败清单 + **`userManager`**：登录用户 `systemctl --user` 的用户级 service（active/enabled）、`Linger` 开机自启、crontab `@reboot` 兜底；无 user manager 时 `available=false`）、`accounts`（账号/密码状态/特权组/authorized_keys 指纹/最近登录/失败登录/风险发现；默认摘要，`detail="full"` 取完整用户与公钥清单）、`security`（安全巡检：`ssh` 有效配置、`firewall`（ufw/firewalld/iptables）、`fail2ban`、`mysql` 匿名账户/远程 root/**可远程登录的高权账户（`SHOW GRANTS` 判定）**、`exposedHighRiskPorts`、系统空口令账户、sudoers NOPASSWD、**结构化 `sudoGrants`（`sudo -n -l` 枚举当前用户免密授权，含主体/目标用户/命令/类别/风险/是否限定实例）**，并汇总为 `findings[]`（severity/id/title/detail/evidence）与 `summary` 计数。**MySQL 账户核查优先用"与该服务器匹配的已配置 MySQL 数据源凭据"查询 `mysql.user`**（匹配规则：数据源 Host 为回环且其 SSH 隧道服务器 == 本服务器，或数据源 Host == 本服务器 host/本机 IP）；该账号需拥有 `mysql.*` 的 SELECT 权限（不要求是 root），否则 `mysql.checked=false` 并在 `reason` 说明（不会误判为安全）；无匹配数据源时回退到免密 best-effort）；每个 section 含 `status`（`ok`/`degraded`/`skipped`/`failed`）、`durationMs`、`error`、`note`、`data`
   - `events`：该份快照的采集事件流水（`started`/`collector_started`/`collector_completed`/`collector_failed`/`collector_skipped`/`completed`/`failed`，含每步耗时与失败原因）
   - `recent`：该服务器最近 10 份快照的轻量摘要（`id`/`state`/`createdAt`/`durationMs`/`error`），用于一眼看历史与后续趋势
-- **说明**：快照持久化在本机独立库 `%APPDATA%\LitSSH\snapshots.db`（与审计库分离，便于独立备份/清理）。**默认只读本地已存快照，不连服务器**；从未生成过返回 `status=snapshot_not_found` 并提示用 `ssh_snapshot_refresh` 生成首份。**降级采集**（section `status=degraded` 并给 `note`）：未提权或缺权限时 `portmap` 的属主/服务归属、`security` 的系统空口令/MySQL 账户可能缺失；`docker`/`nginx_tls`/`systemd` 环境不具备时对应 section `status=skipped`。**排查服务器问题优先用本工具**（一次拿全整机态势，比逐条拼命令全面稳定）。
+- **说明**：快照持久化在本机独立库 `<数据目录>\snapshots.db`（默认 `%APPDATA%\LitSSH\snapshots.db`，与审计库分离，便于独立备份/清理）。**默认只读本地已存快照，不连服务器**；从未生成过返回 `status=snapshot_not_found` 并提示用 `ssh_snapshot_refresh` 生成首份。**降级采集**（section `status=degraded` 并给 `note`）：未提权或缺权限时 `portmap` 的属主/服务归属、`security` 的系统空口令/MySQL 账户可能缺失；`docker`/`nginx_tls`/`systemd` 环境不具备时对应 section `status=skipped`。**排查服务器问题优先用本工具**（一次拿全整机态势，比逐条拼命令全面稳定）。
 
 ### `ssh_snapshot_refresh`
 - **参数**：`serverId` — 服务器标识；`section` / `key` / `detail`（可选，同 `ssh_snapshot_get`，默认返回概览）；`force`（可选，默认 false）；`profile`（可选，`quick` = resource+portmap+systemd+security，`full` = 全部，默认 full）；`sections`（可选，逗号分隔，显式指定采集维度并覆盖 profile）
@@ -482,6 +482,8 @@ MCP 服务器代码注册 **44 个工具**，按用途分为 15 组；其中 `mc
 > 适用于 10 秒以上、多目标或需要断点续查的任务。当前内置 operation：`topology_discover`（多机全量拓扑扫描）、`ssh_snapshot_refresh`（单台整机快照重采，逐采集器上报进度）、`fleet_inventory`（多机在线/端口/Docker/Jenkins 巡检）、`fleet_snapshot_refresh`（多机快照刷新）。审批、路径策略、授权与写锁在 `job_start` 时同步完成，后台执行阶段不再弹审批；任务状态与事件写入跨进程共享的 `jobs.db`。
 
 > `fleet_inventory` / `fleet_snapshot_refresh` 为 **job-only operation**：不新增 MCP 工具，只能通过 `job_start` 调用；`fleet_inventory` 支持 `serverIds`、`refresh`、`maxAgeMinutes`，`fleet_snapshot_refresh` 支持 `serverIds`、`force`、`profile`、`sections`。未启用 `ssh` 分组时这两个 operation 不注册。完整参数定义见 `mcp_usage_guide` 的 `job_operations[].argumentsSchema`。
+
+> **等待与停滞判定（MCP job 与终端 `terminal_job` 通用）**：内置 operation 都是会自行结束的任务，`job_start` 启动后 harness 代为退避轮询，最长等待 `agent.jobWaitTimeoutSeconds`（默认 900s）。等待期间若出现两类信号会**提前返回 `partial + jobId`（任务仍在后台，不自动取消）**：①进度与日志/事件连续 `agent.jobStallPolls`（默认 8）次轮询均无变化=疑似卡死；②轮询达 `agent.jobPatientPolls`（默认 60）次仍未进入终态=迟迟无结束信号。收到提前返回后，用 `job_status`/`job_events` 判断：**日志/事件仍在写=慢但活着，继续观察；完全无新输出=疑似卡死，应停止等待并向用户说明**。注意：启动 web/数据库/守护进程等**常驻服务**时它们不会自行结束、也不输出完成信号，不要用 job 等待退出码，应让命令后台化后立即返回、改用端口/HTTP 探测验证；这类服务**不要 `job_cancel`**（会连同服务进程一起结束）。终端 AI 的 `terminal_job` 工具说明中另有同样指引。
 
 ### `job_start`
 - **参数**：`operation`（见 `mcp_usage_guide` 的 `job_operations`）、`argumentsObject`（推荐，结构化对象，如 `{"serverIds":"web-1,db-1"}` 或 `{"serverId":"web-1","force":true}`；参数名与同步工具一致）、`arguments`（旧版 JSON 字符串，兼容保留）、`wait`（默认 false=后台执行立即返回 jobId；true=同步等待终态）

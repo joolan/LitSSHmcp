@@ -1,0 +1,18 @@
+<Window x:Class="LitSSHmcp.App.Views.DataRootMigrationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LitSSH 数据目录迁移" Width="560" SizeToContent="Height" WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize" ShowInTaskbar="False">
+    <StackPanel Margin="20">
+        <TextBlock x:Name="HeadingText" Text="正在迁移数据目录（复制旧数据 → 校验 → 重写路径 → 原子切换）"
+                   TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,0,0,10"/>
+        <TextBlock x:Name="PhaseText" Text="正在准备…" TextWrapping="Wrap" Margin="0,0,0,6"/>
+        <ProgressBar x:Name="Progress" Height="14" Minimum="0" Maximum="100" Value="0"/>
+        <TextBlock x:Name="DetailText" Text="" Margin="0,6,0,0" TextWrapping="Wrap"
+                   Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+        <TextBlock x:Name="FootnoteText" Text="迁移期间不执行其他任务；旧数据目录会保留，完成校验后再切换。关闭窗口/Cancel 将中止本次迁移并清理临时副本。"
+                   TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+        <Button x:Name="CancelButton" Content="取消迁移" HorizontalAlignment="Right" Margin="0,14,0,0"
+                MinWidth="88" Padding="12,4" Click="OnCancel"/>
+    </StackPanel>
+</Window>

@@ -20,6 +20,9 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
     private readonly SshServerConfig _server;
     private readonly IUserDialogService _dialogs;
     private bool _initialized;
+    private readonly object _initGate = new();
+    private Task? _initializeTask;
+    private readonly IReadOnlyList<int> _initRetryDelaysMs;
 
     private FileSystemWatcher? _editWatch;
     private string? _editLocalPath;
@@ -27,12 +30,17 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
     private CancellationTokenSource? _editDebounce;
     private readonly string _editTempScope = Guid.NewGuid().ToString("N")[..8];
 
+    /// <summary>默认重试间隔（毫秒）：覆盖启动瞬间 SSH 终端 shell 与文件面板抢 SFTP 连接的竞争窗口。</summary>
+    private static readonly int[] DefaultInitRetryDelaysMs = [200, 450, 900];
+
+    /// <param name="initRetryDelaysMs">初始化列目录失败后的重试间隔；测试可传空数组关闭等待。</param>
     public RemoteFileBrowserViewModel(SshServerConfig server, ISshService ssh,
-        IUserDialogService? dialogs = null)
+        IUserDialogService? dialogs = null, IReadOnlyList<int>? initRetryDelaysMs = null)
     {
         _server = server;
         _ssh = ssh;
         _dialogs = dialogs ?? new UserDialogService();
+        _initRetryDelaysMs = initRetryDelaysMs ?? DefaultInitRetryDelaysMs;
         Trash = new RemoteTrashService(server, ssh);
         CurrentPath = ".";
     }
@@ -106,18 +114,57 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
 
     private string PathKey => "ssh.files.lastdir." + _server.Id;
 
-    /// <summary>首次打开：优先上次目录，其次用户 home（避免因权限打不开根目录）。</summary>
-    public async Task InitializeAsync()
+    /// <summary>
+    /// 首次打开：优先上次目录，其次用户 home（避免因权限打不开根目录）。
+    /// Loaded / DataContextChanged / 面板显示可能同时触发，这里合并为同一初始化任务，
+    /// 并对首次列目录失败（启动瞬间终端 shell 与文件面板抢 SFTP 连接）做有限退避重试。
+    /// </summary>
+    public Task InitializeAsync()
     {
-        if (_initialized)
-            return;
+        lock (_initGate)
+        {
+            if (_initialized)
+                return Task.CompletedTask;
+            return _initializeTask ??= InitializeCoreAsync();
+        }
+    }
 
-        var saved = UiPrefs.GetString(PathKey, string.Empty);
-        var ok = await LoadAsync(string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved);
-        // 只有真正加载成功才算初始化完成：首次列目录失败（连接竞争/无 shell 权限账号
-        // home 解析回退 "." 后 "." 也列失败）时保留重试机会，面板重新显示可自愈，
-        // 不再停在 "." + 空列表直到用户手动刷新。
-        _initialized = ok;
+    private async Task InitializeCoreAsync()
+    {
+        // 强制异步让出：确保 InitializeAsync 在锁内先把 _initializeTask 占位赋值完成，
+        // 即使测试注入的 SFTP mock 同步返回，也不会因核心同步跑完、finally 提前清空
+        // 占位而使并发的另外几次触发各自重试。
+        await Task.Yield();
+        try
+        {
+            var maxAttempts = _initRetryDelaysMs.Count + 1;
+            for (var attempt = 0; attempt < maxAttempts; attempt++)
+            {
+                var saved = UiPrefs.GetString(PathKey, string.Empty);
+                var target = string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved;
+                var ok = await LoadAsync(target);
+                if (ok)
+                {
+                    _initialized = true;
+                    return;
+                }
+
+                // 只有真正加载成功才算初始化完成；失败则退避重试，覆盖连接竞争窗口。
+                if (attempt < _initRetryDelaysMs.Count)
+                {
+                    StatusMessage = $"读取失败，正在重试（{attempt + 1}/{_initRetryDelaysMs.Count}）…";
+                    var delay = _initRetryDelaysMs[attempt];
+                    if (delay > 0)
+                        await Task.Delay(delay);
+                }
+            }
+            // 全部重试仍失败：占位在 finally 清空，保留下次触发自愈的机会。
+        }
+        finally
+        {
+            lock (_initGate)
+                _initializeTask = null;
+        }
     }
 
     private async Task<string> ResolveHomeAsync()

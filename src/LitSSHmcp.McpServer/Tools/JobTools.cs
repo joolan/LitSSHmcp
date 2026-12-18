@@ -198,7 +198,7 @@ public class JobTools
         string.Equals(Environment.GetEnvironmentVariable(HostEnv.AuthzRole), HostEnv.AdminRole, StringComparison.Ordinal);
 
     [McpServerTool(Name = "job_start", UseStructuredContent = true, OutputSchemaType = typeof(JobStartDto), Destructive = false, ReadOnly = false, Idempotent = false, OpenWorld = true)]
-    [Description("启动长任务；多机用 fleet_*；wait=false 返回 jobId。")]
+    [Description("启动长任务；多机用 fleet_*；wait=false 返回 jobId；常驻服务勿等退出码，用端口探测。")]
     public async Task<JobStartDto> Start(
         [Description("长任务 operation 名；可用值见 mcp_usage_guide 的 job_operations")] string operation,
         [Description("旧版 JSON 字符串参数；兼容保留，优先用 argumentsObject")] string? arguments = null,

@@ -1,4 +1,5 @@
 using LitSSHmcp.Agent;
+using LitSSHmcp.Core.Services.Storage;
 using Xunit;
 
 namespace LitSSHmcp.Agent.Tests;
@@ -54,10 +55,11 @@ public class WorkspaceToolsTests : IDisposable
     }
 
     [Fact]
-    public void ResolveDir_defaults_to_documents_when_empty()
+    public void ResolveDir_defaults_to_data_directory_workspace_when_empty()
     {
         var dir = WorkspaceTools.ResolveDir(null);
-        Assert.Contains("LitSSH", dir);
+        Assert.Equal(ConfigPaths.WorkspaceDir, dir);
+        Assert.Equal(Path.Combine(ConfigPaths.AppDataDir, "workspace"), dir);
         Assert.Equal(@"C:\custom", WorkspaceTools.ResolveDir(@"C:\custom"));
     }
 

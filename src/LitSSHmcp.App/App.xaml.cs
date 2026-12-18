@@ -9,6 +9,7 @@ using LitSSHmcp.Agent.Scheduling;
 using LitSSHmcp.App.Services;
 using LitSSHmcp.App.Services.AiTasks;
 using LitSSHmcp.App.Services.Backup;
+using LitSSHmcp.App.Views;
 using LitSSHmcp.App.Services.Notifications;
 using LitSSHmcp.App.Services.Pet;
 using LitSSHmcp.Core.Models;
@@ -70,14 +71,63 @@ public partial class App : Application
             return;
         }
 
-        PasswordVaultTempFiles.Cleanup();
-        PerfLog.Write("app.startup.begin");
-
         // 兜底：任何未处理异常都不应让整个 APP 直接退出（例如终端断开时的边界情况）
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => SafeLog(args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { SafeLog(args.Exception); args.SetObserved(); };
         ConfigConflictNotifier.ConflictDetected += OnConfigConflict;
+
+        _ = StartGuiAfterDataRootAsync();
+    }
+
+    private static bool _restartRequested;
+
+    /// <summary>数据目录迁移/切回后重启：先释放单实例互斥，退出时再拉起新进程，避免新实例被旧进程挡住。</summary>
+    internal static void RequestRestartForDataRoot()
+    {
+        if (_restartRequested)
+            return;
+        _restartRequested = true;
+        if (Current is App app)
+        {
+            app.DisposeSingleInstance();
+            app.Shutdown(0);
+        }
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        var restart = _restartRequested;
+        _restartRequested = false;
+        base.OnExit(e);
+        if (restart)
+            NativeShell.RestartApplication();
+    }
+
+    /// <summary>进入主界面前先完成数据目录启动门卫/迁移（不启动任何业务对象/定时器/子进程）。</summary>
+    private async Task StartGuiAfterDataRootAsync()
+    {
+        // 启动门卫/迁移阶段弹出的进度窗、选择窗可能是当前唯一窗口：必须显式管理退出，
+        // 否则关闭进度窗会触发 OnLastWindowClose 让整个程序静默退出（主窗口来不及创建）。
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        // 先让 OnStartup 返回并进入 Dispatcher 循环，再弹启动阶段对话框/进度窗。
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        if (!await EnsureDataRootReadyAsync())
+        {
+            if (!_restartRequested)
+                Shutdown(1);
+            return;
+        }
+
+        if (!await EnsureLegacyWorkspaceUpgradedAsync())
+        {
+            if (!_restartRequested)
+                Shutdown(1);
+            return;
+        }
+
+        PasswordVaultTempFiles.Cleanup();
+        PerfLog.Write("app.startup.begin");
         _ = NotificationCenterService.InitializeAsync();
         NotificationHub.Default.StartDispatcher();
 
@@ -88,7 +138,7 @@ public partial class App : Application
             new RoutedEventHandler(OnWindowLoaded));
 
         // 异步读取配置并应用主题：**不能**在 UI 线程同步等待（GetAwaiter().GetResult() 会死锁，
-        // 导致 OnStartup 不返回、主窗口永不创建——表现为"双击没反应"）。
+        // 导致 OnStartup 不返回、主窗口永不创建——表现为“双击没反应”）。
         _ = ApplyThemeAsync();
 
         // 启动门卫：未配置应用锁先弹「设置密码」窗口（可「暂不启用」跳过）；
@@ -119,6 +169,355 @@ public partial class App : Application
 
         // 远程桌面：退出时拆除活动隧道（查看器进程由用户自行关闭）
         Exit += (_, _) => AppServiceFactory.DisposeRemoteDesktopService();
+    }
+
+    private static int? GetHeadlessDataRootBlockExitCode(string operation)
+    {
+        var exitCode = DataRootStartupGuard.TryGetHeadlessBlockExitCode(
+            ConfigPaths.Resolution, operation, out var logMessage);
+        if (exitCode is not null)
+            DataRootLog.Log(logMessage);
+        return exitCode;
+    }
+
+    private async Task<bool> EnsureDataRootReadyAsync()
+    {
+        var store = DataRootStore.Default;
+        while (true)
+        {
+            var resolution = DataRootResolver.Resolve();
+            if (resolution.Status == DataRootStartupStatus.Ok)
+                return true;
+
+            if (resolution.Status == DataRootStartupStatus.Error)
+            {
+                DataRootLog.Log("启动被阻断（数据目录不可用）：" + resolution.ErrorMessage);
+                var buttons = new List<DataRootChoiceButton> { new("重试", "retry", IsDefault: true) };
+                if (File.Exists(store.BackupPath))
+                    buttons.Add(new DataRootChoiceButton("恢复备份", "restore"));
+                buttons.Add(new DataRootChoiceButton("使用默认目录", "default"));
+                buttons.Add(new DataRootChoiceButton("退出", "exit"));
+                var choice = DataRootChoiceWindow.Show("数据目录不可用",
+                    resolution.ErrorMessage + "\n\n锚点文件：" + resolution.AnchorPath, buttons);
+                if (choice == "retry")
+                    continue;
+                if (choice == "restore")
+                {
+                    var restoreError = store.TryRestoreBackup();
+                    if (restoreError is not null)
+                    {
+                        DataRootLog.Log("恢复锚点备份失败：" + restoreError);
+                        DataRootChoiceWindow.Show("恢复备份失败", restoreError,
+                            new[] { new DataRootChoiceButton("确定", "ok", IsDefault: true) });
+                        continue;
+                    }
+                    RequestRestartForDataRoot();
+                    return false;
+                }
+                if (choice == "default")
+                {
+                    try
+                    {
+                        store.BackupAndResetToDefault();
+                        RequestRestartForDataRoot();
+                    }
+                    catch (Exception ex)
+                    {
+                        DataRootLog.Log("重置数据目录锚点失败：" + ex.Message);
+                        DataRootChoiceWindow.Show("重置锚点失败", ex.Message,
+                            new[] { new DataRootChoiceButton("确定", "ok", IsDefault: true) });
+                        continue;
+                    }
+                    return false;
+                }
+                return false;
+            }
+
+            // PendingMigration
+            var load = store.TryLoad();
+            if (load.Error is not null || load.Anchor?.Pending is null)
+                continue; // 锚点被外部修改/清除，重新解析
+            var anchor = load.Anchor;
+
+            var processes = DataRootProcessGuard.FindRunningProcesses();
+            if (processes.Count > 0)
+            {
+                var blockMessage = DataRootMigrationService.BuildProcessBlockMessage(processes);
+                DataRootLog.Log("迁移被运行中进程阻断：" + blockMessage);
+                var blockChoice = DataRootChoiceWindow.Show("无法迁移数据目录",
+                    blockMessage + "\n\n关闭后选择“重试”；不允许在 Web/MCP 运行期间迁移。",
+                    new[]
+                    {
+                        new DataRootChoiceButton("重试", "retry", IsDefault: true),
+                        new DataRootChoiceButton("退出", "exit")
+                    });
+                if (blockChoice == "retry")
+                    continue;
+                return false;
+            }
+
+            var progressWindow = new DataRootMigrationWindow();
+            using var cts = new CancellationTokenSource();
+            progressWindow.CancelRequested += (_, _) => cts.Cancel();
+            progressWindow.Show();
+            DataRootMigrationResult result;
+            try
+            {
+                var progress = new Progress<DataRootMigrationProgress>(value => progressWindow.UpdateProgress(value));
+                result = await Task.Run(() => new DataRootMigrationService().RunPendingAsync(
+                    store, anchor, resolution.DataDir, new DataRootMigrationOptions(), progress, cts.Token));
+            }
+            catch (Exception ex)
+            {
+                result = new DataRootMigrationResult { ErrorMessage = "迁移过程发生未预期错误：" + ex.Message };
+            }
+            finally
+            {
+                progressWindow.CloseAfterFinish();
+            }
+
+            if (result.Succeeded)
+            {
+                var mode = anchor.Pending?.Mode ?? DataRootMigrationMode.Copy;
+                var targetText = anchor.Pending?.Target ?? resolution.DataDir;
+                DataRootLog.Log($"数据目录{(mode == DataRootMigrationMode.Relink ? "切换" : "迁移")}完成（{mode}）：{resolution.DataDir} → {targetText}");
+                var successMessage = mode switch
+                {
+                    DataRootMigrationMode.Relink =>
+                        $"数据目录已切换为：\n{targetText}\n\n" +
+                        "目标目录现有文件保持不变，仅切换数据目录指针并重写了目标目录 config.json 与 agent.db 中的旧绝对路径。\n\n" +
+                        "点击“确定”后程序将自动重新启动以使用新数据目录；若未自动打开，请手动重新打开程序。",
+                    DataRootMigrationMode.Overwrite when !string.IsNullOrWhiteSpace(result.Record?.ReplacedTargetBackupDir) =>
+                        $"数据目录已迁移到：\n{targetText}\n\n" +
+                        $"目标目录原有内容已备份到：\n{result.Record!.ReplacedTargetBackupDir}\n\n" +
+                        "点击“确定”后程序将自动重新启动以使用新数据目录；若未自动打开，请手动重新打开程序。",
+                    _ =>
+                        $"数据目录已迁移到：\n{targetText}\n\n" +
+                        "点击“确定”后程序将自动重新启动以使用新数据目录；若未自动打开，请手动重新打开程序。"
+                };
+                DataRootChoiceWindow.Show(mode == DataRootMigrationMode.Relink ? "数据目录切换成功" : "数据目录迁移成功",
+                    successMessage,
+                    new[] { new DataRootChoiceButton("确定", "ok", IsDefault: true) });
+                RequestRestartForDataRoot();
+                return false;
+            }
+
+            if (result.BlockedByProcesses)
+            {
+                DataRootLog.Log("迁移被运行中进程阻断：" + result.ErrorMessage);
+                var blocked = DataRootChoiceWindow.Show("无法迁移数据目录",
+                    result.ErrorMessage ?? "检测到运行中的 Web/MCP 进程。",
+                    new[]
+                    {
+                        new DataRootChoiceButton("重试", "retry", IsDefault: true),
+                        new DataRootChoiceButton("退出", "exit")
+                    });
+                if (blocked == "retry")
+                    continue;
+                return false;
+            }
+
+            if (result.Cancelled)
+            {
+                var cancel = new DataRootMaintenanceService().CancelPending(store, anchor);
+                DataRootLog.Log(cancel.Succeeded
+                    ? "用户取消数据目录迁移，已清除待迁移并重启使用旧目录。"
+                    : "用户取消数据目录迁移，但清除待迁移失败：" + cancel.ErrorMessage);
+                RequestRestartForDataRoot();
+                return false;
+            }
+
+            DataRootLog.Log("数据目录迁移失败：" + result.ErrorMessage);
+            var failureButtons = new List<DataRootChoiceButton>
+            {
+                new("重试", "retry", IsDefault: true)
+            };
+            var targetPath = anchor.Pending?.Target;
+            var targetIsNonEmpty = false;
+            var targetHasConfig = false;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(targetPath) && Directory.Exists(targetPath))
+                {
+                    targetIsNonEmpty = Directory.EnumerateFileSystemEntries(targetPath).Any();
+                    targetHasConfig = targetIsNonEmpty && File.Exists(Path.Combine(targetPath, "config.json"));
+                }
+            }
+            catch
+            {
+                // 无法读取目标目录信息时仅提供默认选项
+            }
+            if ((anchor.Pending?.Mode ?? DataRootMigrationMode.Copy) == DataRootMigrationMode.Copy &&
+                targetIsNonEmpty)
+            {
+                failureButtons.Add(new DataRootChoiceButton("覆盖迁移重试", "overwrite"));
+                if (targetHasConfig)
+                    failureButtons.Add(new DataRootChoiceButton("仅切换指针重试", "relink"));
+            }
+            failureButtons.Add(new DataRootChoiceButton("取消待迁移并重启使用旧目录", "cancel"));
+            failureButtons.Add(new DataRootChoiceButton("退出", "exit"));
+            var failureChoice = DataRootChoiceWindow.Show("数据目录迁移失败",
+                (result.ErrorMessage ?? "未知错误") +
+                "\n\n旧数据目录与旧配置未被修改，待迁移状态仍保留（下次启动可重试）；临时副本已清理。" +
+                (targetIsNonEmpty && (anchor.Pending?.Mode ?? DataRootMigrationMode.Copy) == DataRootMigrationMode.Copy
+                    ? "\n\n目标目录已有内容：可选择“覆盖迁移重试”（先备份目标现有内容再替换）或“仅切换指针重试”（保留目标现有文件，只重写路径）。"
+                    : string.Empty),
+                failureButtons);
+            if (failureChoice == "overwrite" || failureChoice == "relink")
+            {
+                try
+                {
+                    var latest = store.TryLoad();
+                    if (latest.Error is null && latest.Anchor?.Pending is not null)
+                    {
+                        latest.Anchor.Pending.Mode = failureChoice == "overwrite"
+                            ? DataRootMigrationMode.Overwrite
+                            : DataRootMigrationMode.Relink;
+                        store.Save(latest.Anchor);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    DataRootLog.Log("更新迁移模式失败：" + ex.Message);
+                }
+                continue;
+            }
+            if (failureChoice == "retry")
+                continue;
+            if (failureChoice == "cancel")
+            {
+                new DataRootMaintenanceService().CancelPending(store, anchor);
+                RequestRestartForDataRoot();
+                return false;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 升级后首次启动的同目录布局升级（P1）：把旧默认工作区（我的文档\LitSSH）与 5 个旧显式覆盖目录
+    /// 复制到数据目录新默认位置并置空旧覆盖字段；失败/取消可重试或暂不迁移（保持旧工作区可用）。
+    /// </summary>
+    private async Task<bool> EnsureLegacyWorkspaceUpgradedAsync()
+    {
+        var store = DataRootStore.Default;
+        var dataDir = ConfigPaths.AppDataDir;
+        var service = new LegacyWorkspaceUpgradeService();
+        while (true)
+        {
+            var load = store.TryLoad();
+            if (load.Error is not null)
+                return true;
+            var anchor = load.Anchor;
+            if (!service.IsUpgradeNeeded(anchor, dataDir))
+                return true;
+
+            var window = new DataRootMigrationWindow(
+                "正在升级旧版工作区布局（复制旧工作区/覆盖目录 → 校验 → 重写配置与数据库路径）",
+                "升级期间不执行其他任务；旧工作区与旧外部目录会保留，完成校验后再切换。关闭窗口/取消将中止本次升级并保留旧配置。",
+                "取消升级");
+            using var cts = new CancellationTokenSource();
+            window.CancelRequested += (_, _) => cts.Cancel();
+            window.Show();
+            LegacyWorkspaceUpgradeResult result;
+            try
+            {
+                var progress = new Progress<DataRootMigrationProgress>(value => window.UpdateProgress(value));
+                result = await Task.Run(() => service.RunAsync(store, anchor, dataDir,
+                    new LegacyWorkspaceUpgradeOptions(), progress, cts.Token));
+            }
+            catch (Exception ex)
+            {
+                result = new LegacyWorkspaceUpgradeResult { ErrorMessage = "旧工作区升级发生未预期错误：" + ex.Message };
+            }
+            finally
+            {
+                window.CloseAfterFinish();
+            }
+
+            if (result.Succeeded)
+            {
+                DataRootLog.Log($"旧版工作区布局已升级：已收编 {result.Record?.Overrides?.Count(o => o.Adopted) ?? 0} 个旧目录。");
+                var adoptedLines = (result.Record?.Overrides ?? new List<DataRootOverrideRecord>())
+                    .Where(item => item.Adopted)
+                    .Select(item => $"· {item.Field} → {item.TargetRelativePath}")
+                    .ToList();
+                var detail = adoptedLines.Count > 0
+                    ? "\n\n已复制并收编的旧目录设置：\n" + string.Join("\n", adoptedLines)
+                    : "\n\n旧默认工作区已复制到数据目录的 workspace 默认位置。";
+                DataRootChoiceWindow.Show("旧版工作区布局升级完成",
+                    "旧版工作区与旧目录设置已复制到新数据目录的默认布局，并已重写配置与会话路径。" + detail +
+                    "\n\n旧目录仍保留在磁盘上，可在「设置 → 存储维护」中查看与清理。\n\n点击“确定”继续启动。",
+                    new[] { new DataRootChoiceButton("确定", "ok", IsDefault: true) });
+                return true;
+            }
+            if (result.NotNeeded)
+                return true;
+
+            if (result.BlockedByProcesses)
+            {
+                DataRootLog.Log("旧工作区升级被运行中进程阻断：" + result.ErrorMessage);
+                var choice = DataRootChoiceWindow.Show("无法升级旧工作区",
+                    (result.ErrorMessage ?? "检测到运行中的 Web/MCP 进程。") +
+                    "\n\n关闭后选择“重试”；也可选择“暂不迁移”继续使用旧工作区。",
+                    new[]
+                    {
+                        new DataRootChoiceButton("重试", "retry", IsDefault: true),
+                        new DataRootChoiceButton("暂不迁移（保持旧工作区）", "defer"),
+                        new DataRootChoiceButton("退出", "exit")
+                    });
+                if (choice == "retry")
+                    continue;
+                if (choice == "defer")
+                {
+                    if (!service.Defer(store, anchor, dataDir))
+                        DataRootLog.Log("记录暂不迁移旧工作区失败。");
+                    return true;
+                }
+                return false;
+            }
+
+            if (result.Cancelled)
+            {
+                var choice = DataRootChoiceWindow.Show("已取消旧工作区升级",
+                    "已中止本次升级，旧配置未被修改。",
+                    new[]
+                    {
+                        new DataRootChoiceButton("重试", "retry", IsDefault: true),
+                        new DataRootChoiceButton("暂不迁移（保持旧工作区）", "defer"),
+                        new DataRootChoiceButton("退出", "exit")
+                    });
+                if (choice == "retry")
+                    continue;
+                if (choice == "defer")
+                {
+                    if (!service.Defer(store, anchor, dataDir))
+                        DataRootLog.Log("记录暂不迁移旧工作区失败。");
+                    return true;
+                }
+                return false;
+            }
+
+            DataRootLog.Log("旧工作区升级失败：" + result.ErrorMessage);
+            var failed = DataRootChoiceWindow.Show("旧工作区升级失败",
+                (result.ErrorMessage ?? "未知错误") +
+                "\n\n旧数据目录与旧配置未被修改，临时副本已清理。可重试；或选择“暂不迁移”继续使用旧工作区（保持旧行为）。",
+                new[]
+                {
+                    new DataRootChoiceButton("重试", "retry", IsDefault: true),
+                    new DataRootChoiceButton("暂不迁移（保持旧工作区）", "defer"),
+                    new DataRootChoiceButton("退出", "exit")
+                });
+            if (failed == "retry")
+                continue;
+            if (failed == "defer")
+            {
+                if (!service.Defer(store, anchor, dataDir))
+                    DataRootLog.Log("记录暂不迁移旧工作区失败。");
+                return true;
+            }
+            return false;
+        }
     }
 
     private const string SingleInstanceMutexName = @"Local\LitSSHmcp.App.SingleInstance.v1";
@@ -296,6 +695,11 @@ public partial class App : Application
         using var mutex = new Mutex(false, "LitSSHmcp.Backup." + planId);
         try
         {
+            if (GetHeadlessDataRootBlockExitCode("--run-backup") is { } dataRootBlock)
+            {
+                exitCode = dataRootBlock;
+                return;
+            }
             if (!mutex.WaitOne(0))
             {
                 exitCode = 0;
@@ -456,6 +860,11 @@ public partial class App : Application
         var leaseOwner = "headless:" + Environment.ProcessId;
         try
         {
+            if (GetHeadlessDataRootBlockExitCode("--run-ai-task") is { } dataRootBlock)
+            {
+                exitCode = dataRootBlock;
+                return;
+            }
             var store = AiTaskStore.Default;
             await store.InitializeAsync();
             var task = await store.GetAsync(taskId);

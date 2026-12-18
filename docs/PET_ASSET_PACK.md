@@ -371,7 +371,7 @@ ZIP 中不能包含可执行文件或其他未允许的扩展名。
 %APPDATA%\LitSSH\pet-assets
 ```
 
-如果设置了 `LITSSH_DATA_DIR`，则位于该目录下的 `pet-assets`。
+如果设置了 `LITSSH_DATA_DIR` 或在 App「设置 → 存储维护 → 存储统计」修改过数据目录，则位于当前数据目录下的 `pet-assets`（即 `<数据目录>\pet-assets`）。
 
 在“设置” → “存储维护”：
 

@@ -18,17 +18,29 @@ public partial class RemoteFileBrowserView : UserControl
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        // Loaded 可能早于 DataContext 绑定完成，那一次 ViewModel 为 null 会直接跳过；
+        // 绑定就绪后必须再触发一次，否则面板会停在初始的 "." + 空列表直到用户手动刷新。
+        DataContextChanged += OnDataContextChanged;
     }
 
     private RemoteFileBrowserViewModel? ViewModel => DataContext as RemoteFileBrowserViewModel;
 
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is RemoteFileBrowserViewModel)
+            InitializeBrowser();
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        // 每次 Loaded 都尝试初始化：InitializeAsync 内部以 _initialized 幂等，
-        // 成功即跳过；首次列目录失败时保留重试机会，切换标签 / 面板重新显示可自愈。
-        if (ViewModel is null)
-            return;
-        _ = ViewModel.InitializeAsync();
+        // 每次 Loaded 都尝试初始化；InitializeAsync 内部并发去重 + 成功后幂等。
+        InitializeBrowser();
+    }
+
+    private void InitializeBrowser()
+    {
+        if (ViewModel is { } vm)
+            _ = vm.InitializeAsync();
     }
 
     private Window? Owner => Window.GetWindow(this);

@@ -100,6 +100,8 @@ public interface IAgentMemoryStore
     Task<IReadOnlyList<RawAttributionItem>> ListRawForAttributionAsync(int limit, CancellationToken ct = default);
     /// <summary>写回一条 raw 的资产归属与判定状态（attributed/unknown/multi）。</summary>
     Task<bool> SetRawAttributionAsync(long id, string assetIds, string state, CancellationToken ct = default);
+    /// <summary>批量写回旧 raw 的资产归属（单连接单事务；只更新尚未判定的 raw）；返回实际更新条数。</summary>
+    Task<int> SetRawAttributionsAsync(IReadOnlyList<RawAttributionUpdate> updates, CancellationToken ct = default);
     /// <summary>从 agent_messages 提取「会话 → serverId」线索；表不存在时返回空。</summary>
     Task<IReadOnlyList<SessionServerHint>> ListSessionServerHintsAsync(CancellationToken ct = default);
 
@@ -117,6 +119,8 @@ public interface IAgentMemoryStore
     /// <summary>新增一条待确认草稿；DedupeKey 已存在时返回 null（去重）。</summary>
     Task<long?> AddDraftAsync(string kind, string key, string content, string assetIds, string evidence,
         double confidence, string dedupeKey, CancellationToken ct = default);
+    /// <summary>批量新增待确认草稿（单连接单事务；DedupeKey 已存在则跳过）；返回实际新增条数。</summary>
+    Task<int> AddDraftsAsync(IReadOnlyList<ExperienceDraftInsert> drafts, CancellationToken ct = default);
     /// <summary>列出待确认草稿。</summary>
     Task<IReadOnlyList<ExperienceDraft>> ListDraftsAsync(int limit, CancellationToken ct = default);
     /// <summary>把草稿标记为已应用/已拒绝；返回是否更新成功。</summary>
@@ -158,6 +162,13 @@ public sealed record RecallLogEntry(long Id, string SessionId, string Query, str
 /// <summary>由事件自动蒸馏出的结构化经验草稿（模型确认前不进召回）。</summary>
 public sealed record ExperienceDraft(long Id, string Kind, string Key, string Content, string AssetIds,
     string Evidence, double Confidence, string Status, string CreatedAt);
+
+/// <summary>批量写入经验草稿的输入项（字段语义同 <see cref="AgentMemoryStore.AddDraftAsync"/>）。</summary>
+public sealed record ExperienceDraftInsert(string Kind, string Key, string Content, string AssetIds,
+    string Evidence, double Confidence, string DedupeKey);
+
+/// <summary>批量回填旧 raw 资产归属的更新项。</summary>
+public sealed record RawAttributionUpdate(long Id, string AssetIds, string State);
 
 public class AgentMemoryStore : IAgentMemoryStore
 {
@@ -1429,6 +1440,34 @@ CREATE INDEX IF NOT EXISTS IX_agent_recall_log_Session ON agent_recall_log(Sessi
         return await cmd.ExecuteNonQueryAsync(ct) > 0;
     }
 
+    public async Task<int> SetRawAttributionsAsync(IReadOnlyList<RawAttributionUpdate> updates,
+        CancellationToken ct = default)
+    {
+        if (updates.Count == 0)
+            return 0;
+        await EnsureInitializedAsync(ct);
+        await using var connection = new SqliteConnection(ConnectionString);
+        await connection.OpenAsync(ct);
+        using var tx = connection.BeginTransaction();
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE agent_memory SET AssetIds=@a, AttributionState=@st " +
+                          "WHERE Id=@id AND Kind='raw' AND IFNULL(AttributionState,'')='';";
+        var pAsset = cmd.Parameters.Add("@a", SqliteType.Text);
+        var pState = cmd.Parameters.Add("@st", SqliteType.Text);
+        var pId = cmd.Parameters.Add("@id", SqliteType.Integer);
+        var updated = 0;
+        foreach (var update in updates)
+        {
+            pAsset.Value = update.AssetIds ?? string.Empty;
+            pState.Value = update.State;
+            pId.Value = update.Id;
+            updated += await cmd.ExecuteNonQueryAsync(ct);
+        }
+        tx.Commit();
+        return updated;
+    }
+
     /// <summary>
     /// 会话消息里 JSON 引号常被转义成 \u0022，先还原再提取 serverId。
     /// agent_messages 由桌面 App 建表，Web/测试库可能不存在，此时静默返回空。
@@ -1549,12 +1588,53 @@ CREATE INDEX IF NOT EXISTS IX_agent_recall_log_Session ON agent_recall_log(Sessi
         cmd.Parameters.AddWithValue("@d", dedupeKey);
         cmd.Parameters.AddWithValue("@o", owner);
         cmd.Parameters.AddWithValue("@s", scope);
-        cmd.Parameters.AddWithValue("@now", now);
+        cmd.Parameters.Add("@now", SqliteType.Text).Value = now;
         if (await cmd.ExecuteNonQueryAsync(ct) == 0)
             return null;
         cmd.CommandText = "SELECT last_insert_rowid();";
         cmd.Parameters.Clear();
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
+    }
+
+    public async Task<int> AddDraftsAsync(IReadOnlyList<ExperienceDraftInsert> drafts,
+        CancellationToken ct = default)
+    {
+        if (drafts.Count == 0)
+            return 0;
+        await EnsureInitializedAsync(ct);
+        var scope = _access?.WriteScope ?? "team";
+        var owner = _access?.OwnerUserId ?? string.Empty;
+        var now = DateTime.UtcNow.ToString("O");
+        await using var connection = new SqliteConnection(ConnectionString);
+        await connection.OpenAsync(ct);
+        using var tx = connection.BeginTransaction();
+        await using var cmd = connection.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT OR IGNORE INTO agent_consolidation_candidate" +
+                          "(Kind, PayloadJson, AssetIds, Evidence, Confidence, Status, SourceRefs, DedupeKey, OwnerUserId, Scope, CreatedAt, UpdatedAt) " +
+                          "VALUES (@k, @p, @a, @e, @c, 'pending', '', @d, @o, @s, @now, @now);";
+        var pKind = cmd.Parameters.Add("@k", SqliteType.Text);
+        var pPayload = cmd.Parameters.Add("@p", SqliteType.Text);
+        var pAsset = cmd.Parameters.Add("@a", SqliteType.Text);
+        var pEvidence = cmd.Parameters.Add("@e", SqliteType.Text);
+        var pConfidence = cmd.Parameters.Add("@c", SqliteType.Real);
+        var pDedupe = cmd.Parameters.Add("@d", SqliteType.Text);
+        cmd.Parameters.Add("@o", SqliteType.Text).Value = owner;
+        cmd.Parameters.Add("@s", SqliteType.Text).Value = scope;
+        cmd.Parameters.Add("@now", SqliteType.Text).Value = now;
+        var created = 0;
+        foreach (var draft in drafts)
+        {
+            pKind.Value = draft.Kind;
+            pPayload.Value = JsonSerializer.Serialize(new { kind = draft.Kind, key = draft.Key, content = draft.Content });
+            pAsset.Value = draft.AssetIds ?? string.Empty;
+            pEvidence.Value = draft.Evidence ?? string.Empty;
+            pConfidence.Value = draft.Confidence;
+            pDedupe.Value = draft.DedupeKey;
+            created += await cmd.ExecuteNonQueryAsync(ct);
+        }
+        tx.Commit();
+        return created;
     }
 
     public async Task<IReadOnlyList<ExperienceDraft>> ListDraftsAsync(int limit, CancellationToken ct = default)

@@ -4,7 +4,7 @@ namespace LitSSHmcp.Agent;
 
 /// <summary>
 /// 两层工作区目录布局（评估报告需求 D / D6）：
-/// 共享工作区（Documents\LitSSH：OPS_ASSETS 资产档案、scripts 脚本库、memory）
+/// 共享工作区（数据目录下 workspace：OPS_ASSETS 资产档案、scripts 脚本库、memory）
 /// + 会话工作目录（jobs/&lt;owner&gt;/s&lt;sessionId&gt;/：任务产出、下载落地、附件、临时脚本）。
 /// </summary>
 public static class WorkspaceLayout
@@ -29,7 +29,7 @@ public static class WorkspaceLayout
 
     /// <summary>
     /// 解析直接挂在给定 jobs 根下的会话目录：<c>&lt;jobsRoot&gt;/&lt;owner&gt;/s&lt;sessionId&gt;</c>。
-    /// Web 固定根用此口径（评估报告 §8.3：<c>%APPDATA%\LitSSH\jobs\&lt;user&gt;\s&lt;id&gt;</c>）；
+    /// Web 固定根用此口径（数据目录下 <c>jobs\&lt;user&gt;\s&lt;id&gt;</c>）；
     /// 桌面共享工作区用 <see cref="ResolveSessionDir"/>（其下再套 jobs 子树）。
     /// </summary>
     public static string ResolveSessionDirInJobsRoot(string jobsRoot, string? ownerUserId, long sessionId)

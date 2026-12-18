@@ -53,20 +53,34 @@ public sealed class WorkLogStore
     private readonly string? _ownerSegment;
     private readonly bool _includeFailures;
     private readonly bool _includeReadOnly;
+    private readonly string? _scopeLabel;
+    private readonly string? _fixedSessionId;
+    private readonly Func<string, string>? _textRedactor;
 
     public string RootDir => _ownerSegment is null ? _root : Path.Combine(_root, _ownerSegment);
 
-    private WorkLogStore(string root, string? ownerSegment, AgentWorkLogConfig config)
+    private WorkLogStore(string root, string? ownerSegment, AgentWorkLogConfig config,
+        string? scopeLabel, string? fixedSessionId, Func<string, string>? textRedactor)
     {
         _root = root;
         _ownerSegment = ownerSegment;
         _includeFailures = config.IncludeFailures;
         _includeReadOnly = config.IncludeReadOnly;
+        _scopeLabel = string.IsNullOrWhiteSpace(scopeLabel) ? null : scopeLabel.Trim();
+        _fixedSessionId = string.IsNullOrWhiteSpace(fixedSessionId) ? null : fixedSessionId.Trim();
+        _textRedactor = textRedactor;
     }
 
-    /// <summary>创建写入器；未启用或目录不可用时返回 null（不影响会话启动）。</summary>
+    /// <summary>
+    /// 创建写入器；未启用或目录不可用时返回 null（不影响会话启动）。
+    /// <paramref name="scopeLabel"/> 为条目归属标签（如 <c>ssh:serverId/服务器名</c>），用于终端助手多机/同机多终端区分；
+    /// <paramref name="fixedSessionId"/> 覆盖 <see cref="LocalAudit.AmbientSessionId"/>（如 <c>terminal-&lt;LayoutKey&gt;</c>）；
+    /// <paramref name="textRedactor"/> 在通用 <see cref="SecretRedactor"/> 之后叠加一层脱敏（如终端侧服务器凭据）。
+    /// 三者均为可选；主助手既有调用路径保持零回归。
+    /// </summary>
     public static WorkLogStore? TryCreate(AgentWorkLogConfig? config, string workspaceRoot,
-        string? ownerUserId, bool scopeByOwner)
+        string? ownerUserId, bool scopeByOwner,
+        string? scopeLabel = null, string? fixedSessionId = null, Func<string, string>? textRedactor = null)
     {
         if (config?.Enabled != true)
             return null;
@@ -79,7 +93,7 @@ public sealed class WorkLogStore
                     ? Path.GetFullPath(config.Dir.Trim())
                     : Path.GetFullPath(Path.Combine(Path.GetFullPath(workspaceRoot), config.Dir.Trim()));
             var owner = scopeByOwner ? WorkspaceLayout.SanitizeSegment(ownerUserId, "local") : null;
-            return new WorkLogStore(root, owner, config);
+            return new WorkLogStore(root, owner, config, scopeLabel, fixedSessionId, textRedactor);
         }
         catch
         {
@@ -93,9 +107,9 @@ public sealed class WorkLogStore
         return Path.Combine(dir, localTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".md");
     }
 
-    /// <summary>开始记录一轮（会话归因取当前运行作用域，缺省=本机会话）。</summary>
+    /// <summary>开始记录一轮（会话归因取当前运行作用域，构造时可用 fixedSessionId 覆盖，缺省=本机会话）。</summary>
     public WorkLogTurn BeginTurn(string userText) =>
-        new(LocalAudit.AmbientSessionId, userText, DateTime.Now);
+        new(_fixedSessionId ?? LocalAudit.AmbientSessionId, userText, DateTime.Now);
 
     /// <summary>
     /// 追加一轮记录。仅当本轮包含「变更类操作」或显式开启只读记录时才落盘；
@@ -126,7 +140,8 @@ public sealed class WorkLogStore
                 : hasFailure ? "成功(含失败重试)" : (recorded.Any(c => !c.ReadOnly || c.Destructive) ? "成功" : "调查");
 
             var sb = new StringBuilder();
-            sb.AppendLine($"## {now:HH:mm:ss} · {SessionLabel(turn.SessionId)} · {status}");
+            var scope = string.IsNullOrWhiteSpace(_scopeLabel) ? string.Empty : _scopeLabel + " · ";
+            sb.AppendLine($"## {now:HH:mm:ss} · {scope}{SessionLabel(turn.SessionId)} · {status}");
 
             var request = OneLine(Clip(turn.UserText, MaxRequestChars));
             if (request.Length > 0)
@@ -164,7 +179,7 @@ public sealed class WorkLogStore
             sb.AppendLine();
 
             var path = GetDailyPath(now);
-            await AppendAsync(path, SecretRedactor.Redact(sb.ToString()), ct);
+            await AppendAsync(path, RedactForWrite(sb.ToString()), ct);
             return path;
         }
         catch
@@ -194,12 +209,19 @@ public sealed class WorkLogStore
                 sb.AppendLine($"- 最近请求: {OneLine(Clip(last, MaxRequestChars))}");
             sb.AppendLine();
 
-            await AppendAsync(GetDailyPath(now), SecretRedactor.Redact(sb.ToString()), ct);
+            await AppendAsync(GetDailyPath(now), RedactForWrite(sb.ToString()), ct);
         }
         catch
         {
             // 日志失败不影响上下文压缩
         }
+    }
+
+    /// <summary>先走通用脱敏，再叠加宿主注入的服务器级脱敏（终端助手传入服务器已知凭据）。</summary>
+    private string RedactForWrite(string text)
+    {
+        var redacted = SecretRedactor.Redact(text);
+        return _textRedactor is null ? redacted : _textRedactor(redacted) ?? redacted;
     }
 
     private async Task AppendAsync(string path, string entry, CancellationToken ct)

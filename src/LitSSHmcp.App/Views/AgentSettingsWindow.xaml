@@ -36,8 +36,12 @@
                                 </DockPanel>
 
                                 <TextBlock Text="系统附加提示（可选）:"/><ui:TextBox FontWeight="Normal" Text="{Binding SystemPrompt, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" Height="60" FontFamily="{DynamicResource AppFontMonoFamily}" Margin="0,0,0,6"/>
-                                <TextBlock Text="技能根目录（空=用 %APPDATA%\LitSSH\skills 稳定目录，首次自动把随包 skills/ 复制过去；其下每个子目录一个技能，含 SKILL.md；该绝对路径会注入系统提示）:"/><ui:TextBox FontWeight="Normal" Text="{Binding SkillsDir, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
-                                <TextBlock Text="工作区目录（Agent 文档工具 ops_doc_* 只能在此读写；空=我的文档\LitSSH）:"/><ui:TextBox FontWeight="Normal" Text="{Binding WorkspaceDir, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
+                                <TextBlock Text="技能根目录（只读，跟随数据目录下 skills，默认 %APPDATA%\LitSSH\skills；首次自动把随包 skills/ 复制过去；其下每个子目录一个技能，含 SKILL.md；该绝对路径会注入系统提示。需整体迁移请到「设置 → 存储维护 → 存储统计」修改数据目录）:" TextWrapping="Wrap"/>
+                                <ui:TextBox FontWeight="Normal" Text="{Binding SkillsDir, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,6"
+                                            ToolTip="只读展示实际生效路径（通常为空配置时的 &lt;数据目录&gt;\skills；若 config.json 仍保留旧显式值/暂不迁移则显示该覆盖值）。"/>
+                                <TextBlock Text="工作区目录（只读，跟随数据目录下 workspace；Agent 文档工具 ops_doc_* 只能在此读写；需整体迁移请修改数据目录）:" TextWrapping="Wrap"/>
+                                <ui:TextBox FontWeight="Normal" Text="{Binding WorkspaceDir, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,6"
+                                            ToolTip="只读展示实际生效路径（通常为 &lt;数据目录&gt;\workspace；若暂不迁移旧工作区则显示旧的 我的文档\LitSSH）。"/>
                                 <TextBlock Text="MCP 服务器 exe 路径（空=自动探测 App 目录 mcp/）:"/><ui:TextBox FontWeight="Normal" Text="{Binding McpServerPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,6"/>
 
                                 <Separator Margin="0,8,0,8"/>
@@ -93,8 +97,9 @@
                                 <CheckBox Content="精简工具描述（发送给模型时截短 MCP 工具描述以省 token，详见 mcp_usage_guide）" IsChecked="{Binding CompactToolDescriptions, Mode=TwoWay}" Margin="0,0,0,6"/>
                                 <CheckBox Content="大结果落盘（超出上限的工具结果存为 spill 句柄，模型按需分段读取）" IsChecked="{Binding SpillLargeToolResults, Mode=TwoWay}" Margin="0,0,0,6"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                    <TextBlock Text="落盘目录（空=默认）:" VerticalAlignment="Center"/>
-                                    <ui:TextBox FontWeight="Normal" Text="{Binding SpillDir, UpdateSourceTrigger=PropertyChanged}" Width="240" Margin="6,0,16,0"/>
+                                    <TextBlock Text="落盘目录（只读，跟随数据目录下 spills）:" VerticalAlignment="Center"/>
+                                    <ui:TextBox FontWeight="Normal" Text="{Binding SpillDir, Mode=OneWay}" IsReadOnly="True" Width="240" Margin="6,0,16,0"
+                                                ToolTip="只读展示实际生效的 spill 目录（通常为 &lt;数据目录&gt;\spills）。"/>
                                     <TextBlock Text="保留天数:" VerticalAlignment="Center"/>
                                     <ui:TextBox FontWeight="Normal" Text="{Binding SpillRetentionDays, UpdateSourceTrigger=PropertyChanged}" Width="50" Margin="6,0,0,0"/>
                                 </StackPanel>
@@ -120,10 +125,11 @@
                                 <CheckBox Content="记录失败/被拒绝的操作（便于复盘踩坑）" IsChecked="{Binding WorkLogIncludeFailures, Mode=TwoWay}" Margin="0,0,0,4"/>
                                 <CheckBox Content="记录只读调查（默认关闭；开启后纯查询任务也记一条“调查”）" IsChecked="{Binding WorkLogIncludeReadOnly, Mode=TwoWay}" Margin="0,0,0,4"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <TextBlock Text="日志目录（空=工作区\worklogs）:" VerticalAlignment="Center"/>
-                                    <ui:TextBox FontWeight="Normal" Text="{Binding WorkLogDir, UpdateSourceTrigger=PropertyChanged}" Width="320" Margin="6,0,8,0"/>
+                                    <TextBlock Text="日志目录（只读，跟随工作区 worklogs）:" VerticalAlignment="Center"/>
+                                    <ui:TextBox FontWeight="Normal" Text="{Binding WorkLogDir, Mode=OneWay}" IsReadOnly="True" Width="320" Margin="6,0,8,0"
+                                                ToolTip="只读展示实际生效的工作日志目录（通常为 &lt;数据目录&gt;\workspace\worklogs）。"/>
                                     <ui:Button Content="打开目录" Padding="12,3" Click="OnOpenWorkLog"
-                                               ToolTip="按当前填写的工作区/日志目录打开资源管理器（目录不存在会自动创建）"/>
+                                               ToolTip="按当前生效的工作区/日志目录打开资源管理器（目录不存在会自动创建）"/>
                                 </StackPanel>
                                 <TextBlock TextWrapping="Wrap" Margin="26,0,0,8" FontSize="{DynamicResource AppFontSizeMicro}"
                                            Foreground="{DynamicResource AppTextSecondaryBrush}"

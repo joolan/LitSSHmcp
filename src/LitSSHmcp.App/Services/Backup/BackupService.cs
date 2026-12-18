@@ -38,6 +38,8 @@ public sealed class BackupService
             return new BackupRunResult(false, "未配置本地备份目录。");
 
         var target = Path.GetFullPath(plan.TargetDirectory);
+        if (!BackupTargetPolicy.TryValidate(_dataDir, target, out var targetError))
+            return new BackupRunResult(false, targetError);
         var items = BackupItemCatalog.Build(config, _dataDir, plan.Items)
             .Where(item => item.Exists)
             .ToList();
@@ -272,7 +274,11 @@ public sealed class BackupService
         if (item.Descriptor.Kind == BackupItemKind.SqliteDatabase)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            await Task.Run(() => BackupSqlite(item.Path, destination), ct);
+            await Task.Run(() =>
+            {
+                BackupSqlite(item.Path, destination);
+                BackupSqliteCompanions(item.Path, destination);
+            }, ct);
             return new FileInfo(destination).Length;
         }
 
@@ -298,6 +304,8 @@ public sealed class BackupService
         foreach (var sourcePath in Directory.EnumerateFiles(item.Path, "*", options))
         {
             ct.ThrowIfCancellationRequested();
+            if (BackupItemCatalog.IsExcludedSubdirectory(item.Path, sourcePath, item.Descriptor.ExcludedSubdirectories))
+                continue;
             var relative = Path.GetRelativePath(item.Path, sourcePath);
             var targetPath = Path.Combine(destination, relative);
             var directory = Path.GetDirectoryName(targetPath);
@@ -321,6 +329,26 @@ public sealed class BackupService
         target.Open();
         source.BackupDatabase(target);
         target.Close();
+    }
+
+    /// <summary>
+    /// 复制 SQLite 库的伴随密钥文件（审计签名密钥 <c>audit.db.key</c>）。
+    /// 旧备份只含 <c>audit.db</c> 不含密钥，恢复到本机后 HMAC 审计记录会因缺密钥而无法校验。
+    /// 密钥由 DPAPI 按「当前电脑 + 当前 Windows 用户」保护，跨机/跨用户恢复后仍需重新建立密钥（校验会明确提示缺密钥而非误报篡改）。
+    /// </summary>
+    private static void BackupSqliteCompanions(string sourcePath, string destinationPath)
+    {
+        var sourceKey = sourcePath + ".key";
+        if (!File.Exists(sourceKey))
+            return;
+        try
+        {
+            File.Copy(sourceKey, destinationPath + ".key", overwrite: true);
+        }
+        catch
+        {
+            // 密钥复制失败不阻断整次备份；恢复后缺少密钥时校验会提示“无法校验”而不是误报篡改
+        }
     }
 
     private void PruneLocalBackups(BackupPlanConfig plan, string target)

@@ -89,6 +89,8 @@ public static class SystemPromptBuilder
                               ? "。"
                               : $"；参数：{operation.ArgumentsHint}。"));
             }
+            lines.Add("- 长任务等待：harness 会在进度/日志连续无变化或轮询达上限时提前返回 partial+jobId（任务仍在后台）；此时用 job_status/事件或日志判断是否卡住——日志在写=慢但活着，完全无输出=疑似卡死。" +
+                      "常驻服务（web/数据库/守护进程）不会自行结束，启动后应改用端口/HTTP 探测验证，不要等退出码、也不要 cancel 这类服务。");
         }
 
         if (subAgent)

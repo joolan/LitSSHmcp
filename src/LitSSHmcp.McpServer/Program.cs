@@ -29,6 +29,15 @@ if (OperatingSystem.IsWindows() &&
     return LitSSHmcp.McpServer.Services.ApprovalRequestHost.Run(args[1]);
 }
 
+// 数据目录 fail-closed：锚点损坏/待迁移时拒绝启动（不静默在默认路径新建空 config 造成配置分裂）。
+if (!DataRootStartupGuard.TryEnsureReady(out var dataRootBlock))
+{
+    var dataRootMessage = "[LitSSH MCP] 无法启动：" + dataRootBlock;
+    await Console.Error.WriteLineAsync(dataRootMessage);
+    DataRootLog.Log(dataRootMessage);
+    return 1;
+}
+
 // 每次启动 MCP 服务生成一个会话 ID：不同 AI 客户端 / 重连（各自新起进程）会得到不同 ID，
 // 审计记录据此区分"是哪个会话产生的"。格式便于按时间排序：yyyyMMdd-HHmmss-<8hex>。
 var sessionId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}";

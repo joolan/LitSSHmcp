@@ -18,8 +18,8 @@ public class GuideResources
     public GuideResources(IConfigService configService) => _configService = configService;
 
     [McpServerResource(UriTemplate = "litssh://usage-guide", Name = "litssh-usage-guide",
-        Title = "LitSSH 使用指南", MimeType = "application/json")]
-    [Description("LitSSH MCP 使用指南：当前可用工具清单 + 意图路由 + 注意事项（等价 mcp_usage_guide）。")]
+        Title = "LitSSHmcp 使用指南", MimeType = "application/json")]
+    [Description("LitSSHmcp 使用指南：当前可用工具清单 + 意图路由 + 注意事项（等价 mcp_usage_guide）。")]
     public async Task<string> GetGuide()
     {
         IReadOnlySet<string>? enabled = null;

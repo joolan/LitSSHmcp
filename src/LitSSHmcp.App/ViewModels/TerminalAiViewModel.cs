@@ -771,7 +771,7 @@ public sealed class TerminalAiViewModel : INotifyPropertyChanged, IAsyncDisposab
     {
         var server = _terminal.Server;
         var sb = new StringBuilder();
-        sb.AppendLine("你是 LitSSH 的服务器终端助手，绑定到单台 SSH 服务器。");
+        sb.AppendLine("你是 LitSSHmcp 的服务器终端助手，绑定到单台 SSH 服务器。");
         sb.AppendLine($"服务器：{server.Name}（serverId={server.Id}，{server.Host}:{server.Port}）。");
         sb.AppendLine("系统会自动召回与本服务器相关的历史经验，仅供参考；端口/路径/版本/配置值可能与其他服务器不同，必须先用命令核实，不要直接套用其他机器的结论。");
         sb.AppendLine("对话较长时，每轮会附上「任务工作记忆」，其中是本会话较早命令的要点；它只用于提醒，路径/版本/数值仍要用命令重新确认，不要凭记忆编造。");

@@ -10,7 +10,7 @@ public class SystemPromptBuilderTests
     public void Build_includes_all_sections()
     {
         var prompt = SystemPromptBuilder.Build("SERVER_RULES", "SKILL_TEXT", "USER_EXTRA");
-        Assert.Contains("LitSSH 运维助手", prompt);
+        Assert.Contains("LitSSHmcp 运维助手", prompt);
         Assert.Contains("SERVER_RULES", prompt);
         Assert.Contains("SKILL_TEXT", prompt);
         Assert.Contains("USER_EXTRA", prompt);
@@ -81,7 +81,7 @@ public class SystemPromptBuilderTests
     public void Build_handles_nulls()
     {
         var prompt = SystemPromptBuilder.Build(null, null, null);
-        Assert.Contains("LitSSH 运维助手", prompt);
+        Assert.Contains("LitSSHmcp 运维助手", prompt);
         Assert.DoesNotContain("## MCP 服务器约定", prompt);
         Assert.DoesNotContain("## 运维技能", prompt);
         Assert.DoesNotContain("## 技能目录", prompt);

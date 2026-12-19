@@ -1,4 +1,4 @@
-# LitSSH MCP
+# LitSSHmcp
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![.NET](https://img.shields.io/badge/.NET-8.0-purple.svg)](https://dotnet.microsoft.com/)
@@ -9,12 +9,12 @@
 > **让 AI 安全地运维你的服务器。** Windows 下的 SSH / 数据库运维 MCP 服务器与 WPF 桌面管理端：统一 SSH、MySQL / PostgreSQL / SQL Server / SQLite / Redis、资产拓扑、远程桌面、Jenkins、Kubernetes 与 AI 运维助手。
 
 <p align="center">
-  <img src="docs/images/readme/01-home.png" alt="LitSSH MCP 桌面端 · 首页看板" width="960">
+  <img src="docs/images/readme/01-home.png" alt="LitSSHmcp 桌面端 · 首页看板" width="960">
 </p>
 
 > 🤖 本项目使用 [Opencode](https://opencode.ai/) AI 助手开发。
 
-## 为什么选择 LitSSH MCP
+## 为什么选择 LitSSHmcp
 
 - 🔒 **安全默认**：命令 / SQL 过滤、敏感操作审批、路径白名单、TOFU 主机密钥、按目标限流、HMAC-SHA256 哈希链审计。
 - 🔑 **凭据隔离**：SSH / 数据库密码仅在本机 DPAPI 加密保存，工具入参与出参不包含密码。
@@ -232,6 +232,7 @@ litssh deny <审批ID>               # 拒绝
 | [docs/PET_ASSET_PACK.md](docs/PET_ASSET_PACK.md) | 桌面宠物素材包规范、制作、导入导出与备份 |
 | [samples/pet-assets/README.md](samples/pet-assets/README.md) | 可直接导入的桌面宠物示例素材包（CC0-1.0） |
 | [docs/CHANGELOG.md](docs/CHANGELOG.md) | 迭代历史 |
+| [docs/NAMING.md](docs/NAMING.md) | 命名规范：官方名 `LitSSHmcp` 的大小写 / 空格 / 组件称呼与技术标识豁免 |
 | [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md) | 升级方案与 Roadmap |
 | [docs/litssh-mcp-ops-skill/SKILL.md](docs/litssh-mcp-ops-skill/SKILL.md) | AI 排障 Skill |
 | [docs/AGENT_HARNESS_REVIEW.md](docs/AGENT_HARNESS_REVIEW.md) | AI 运维助手设计评审 |

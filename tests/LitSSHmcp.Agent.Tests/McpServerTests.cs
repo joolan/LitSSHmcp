@@ -41,7 +41,7 @@ public class McpServerTests
     {
         var prompt = SystemPromptBuilder.Build(null, null, null, builtinMcpDisabled: true);
 
-        Assert.Contains("内置 LitSSH MCP **已停用**", prompt);
+        Assert.Contains("内置 LitSSHmcp **已停用**", prompt);
         Assert.Contains("## 外部 MCP 服务器", prompt);
     }
 

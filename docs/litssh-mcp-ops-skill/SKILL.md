@@ -1,11 +1,11 @@
 ---
 name: litssh-mcp-ops-skill
-description: Use when operating or troubleshooting servers and applications through the LitSSH MCP server (LitSSHmcp) — SSH command execution, server snapshots, Docker containers, systemd services, Java/JVM diagnostics, log files, MySQL/PostgreSQL/SQL Server/SQLite/Redis, topology and app health. Triggers on tools like ssh_execute_command, ssh_snapshot_get/ssh_snapshot_refresh, docker_query, service_query, java_diagnostics, log_query, app_health_snapshot, sql_query, sql_execute, mysql_query, postgres_query, redis_read, topology_query, and on requests such as 服务器排查, 整机态势/快照, 应用日志, 容器起不来, JVM/CPU 飙高, 数据库连不上, 变更影响面, 依赖链路. Also gives SSH-based workarounds for capabilities the MCP does not expose directly. Maintains an ops asset/app-topology ledger (OPS_ASSETS.md) in the workspace — creating and correcting it while operating so servers/apps/log paths/dependencies stay accurate. Uses structured ops memory (ops_memory_* — 自动召回 + list/save/update, 查后做、成后记) and reusable remote scripts (scripts/ + ops_script_register, 永不免审) to accumulate verified ops paths across sessions.
+description: Use when operating or troubleshooting servers and applications through the LitSSHmcp server (LitSSHmcp) — SSH command execution, server snapshots, Docker containers, systemd services, Java/JVM diagnostics, log files, MySQL/PostgreSQL/SQL Server/SQLite/Redis, topology and app health. Triggers on tools like ssh_execute_command, ssh_snapshot_get/ssh_snapshot_refresh, docker_query, service_query, java_diagnostics, log_query, app_health_snapshot, sql_query, sql_execute, mysql_query, postgres_query, redis_read, topology_query, and on requests such as 服务器排查, 整机态势/快照, 应用日志, 容器起不来, JVM/CPU 飙高, 数据库连不上, 变更影响面, 依赖链路. Also gives SSH-based workarounds for capabilities the MCP does not expose directly. Maintains an ops asset/app-topology ledger (OPS_ASSETS.md) in the workspace — creating and correcting it while operating so servers/apps/log paths/dependencies stay accurate. Uses structured ops memory (ops_memory_* — 自动召回 + list/save/update, 查后做、成后记) and reusable remote scripts (scripts/ + ops_script_register, 永不免审) to accumulate verified ops paths across sessions.
 ---
 
-# LitSSH MCP 服务器运维排障
+# LitSSHmcp 服务器运维排障
 
-本 skill 指导 AI 智能体通过 **LitSSH MCP**（`LitSSHmcp.McpServer`，stdio）对多台服务器、Java 应用、Docker、systemd、日志、MySQL/PostgreSQL/SQL Server/SQLite/Redis 做排查与运维。
+本 skill 指导 AI 智能体通过 **LitSSHmcp**（`LitSSHmcp.McpServer`，stdio）对多台服务器、Java 应用、Docker、systemd、日志、MySQL/PostgreSQL/SQL Server/SQLite/Redis 做排查与运维。
 
 - MCP 服务进程**自己发起 SSH** 到目标机执行命令；桌面 App 只用于编辑 `config.json`，不需要常驻。
 - 每个工具都是**单目标**：传一个 `serverId`/`datasourceId`（或 `appId`）。多台机器 = 多次调用。

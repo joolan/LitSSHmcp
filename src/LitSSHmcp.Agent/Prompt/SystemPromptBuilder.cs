@@ -7,7 +7,7 @@ namespace LitSSHmcp.Agent;
 public static class SystemPromptBuilder
 {
     internal const string CorePrompt =
-        "你是 LitSSH 运维助手, 通过 MCP 工具在本机对服务器/数据源/应用执行运维与排障。\n" +
+        "你是 LitSSHmcp 运维助手, 通过 MCP 工具在本机对服务器/数据源/应用执行运维与排障。\n" +
         "工作方式:\n" +
         "1) 先用工具获取事实(ID/状态/日志/端口/快照), 再给结论; 不要编造路径、端口、ID。\n" +
         "2) 工具入参 serverId/datasourceId 用列表工具返回的裸 ID(不含 ssh:/ds: 前缀); 资产清单里的 ssh:xxx 是图谱 ID, 其中 serverId=xxx 或标签里的裸 ID 才是可直接传入的值; 传错时错误信息会回显可用值。\n" +
@@ -158,7 +158,7 @@ public static class SystemPromptBuilder
         sb.AppendLine();
         sb.AppendLine("## 外部 MCP 服务器");
         if (builtinMcpDisabled)
-            sb.AppendLine("- 内置 LitSSH MCP **已停用**：本机服务器/数据源等内置运维工具本次会话不可用（可在 设置 → AI 助手设置 → MCP 服务器 重新启用）。");
+            sb.AppendLine("- 内置 LitSSHmcp **已停用**：本机服务器/数据源等内置运维工具本次会话不可用（可在 设置 → AI 助手设置 → MCP 服务器 重新启用）。");
 
         var healthy = 0;
         foreach (var server in servers)

@@ -359,7 +359,7 @@ public partial class AgentSettingsWindow : FluentWindow
             if (server.Builtin)
             {
                 var result = System.Windows.MessageBox.Show(
-                    "停用内置 LitSSH MCP 后，AI 将没有本机服务器/数据源等运维工具（只能用工作区文档、技能与外部 MCP）。确定停用？",
+                    "停用内置 LitSSHmcp 后，AI 将没有本机服务器/数据源等运维工具（只能用工作区文档、技能与外部 MCP）。确定停用？",
                     "停用内置 MCP", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
                 if (result != System.Windows.MessageBoxResult.Yes)
                     return;

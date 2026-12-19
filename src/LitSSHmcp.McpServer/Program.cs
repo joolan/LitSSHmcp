@@ -32,7 +32,7 @@ if (OperatingSystem.IsWindows() &&
 // 数据目录 fail-closed：锚点损坏/待迁移时拒绝启动（不静默在默认路径新建空 config 造成配置分裂）。
 if (!DataRootStartupGuard.TryEnsureReady(out var dataRootBlock))
 {
-    var dataRootMessage = "[LitSSH MCP] 无法启动：" + dataRootBlock;
+    var dataRootMessage = "[LitSSHmcp] 无法启动：" + dataRootBlock;
     await Console.Error.WriteLineAsync(dataRootMessage);
     DataRootLog.Log(dataRootMessage);
     return 1;

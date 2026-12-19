@@ -67,7 +67,7 @@ internal sealed class ApprovalDialog : Form
         _command = command;
         _topMost = topMost;
 
-        Text = "LitSSH MCP - 敏感操作审批";
+        Text = "LitSSHmcp - 敏感操作审批";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = false;

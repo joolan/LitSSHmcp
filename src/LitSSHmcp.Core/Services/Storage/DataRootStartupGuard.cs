@@ -14,11 +14,11 @@ public static class DataRootStartupGuard
             DataRootStartupStatus.Ok => string.Empty,
             DataRootStartupStatus.PendingMigration =>
                 $"检测到待完成的数据目录迁移（目标：{resolution.Pending?.Target}；锚点文件：{resolution.AnchorPath}）。" +
-                "请先启动 LitSSH 桌面应用完成迁移；桌面端启动时会自动执行并重启。",
+                "请先启动 LitSSHmcp 桌面端完成迁移；桌面端启动时会自动执行并重启。",
             _ =>
                 $"数据目录不可用：{resolution.ErrorMessage}\n" +
                 $"锚点文件：{resolution.AnchorPath}\n" +
-                "请启动 LitSSH 桌面应用在 设置 → 存储维护 中修复数据目录（重试/恢复备份/使用默认目录），" +
+                "请启动 LitSSHmcp 桌面端在 设置 → 存储维护 中修复数据目录（重试/恢复备份/使用默认目录），" +
                 $"或设置环境变量 {DataRootResolver.EnvironmentVariable} 指向有效的数据目录。"
         };
     }

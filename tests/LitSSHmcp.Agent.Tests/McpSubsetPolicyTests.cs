@@ -71,7 +71,7 @@ public class McpSubsetPolicyTests
     [Fact]
     public void Effective_can_exclude_builtin_for_pure_chat_session()
     {
-        // D8 例外：内置 LitSSH MCP 允许会话级整体关闭
+        // D8 例外：内置 LitSSHmcp 允许会话级整体关闭
         var servers = new[] { Server("litssh", true, builtin: true), Server("ext1", true) };
         var subset = McpSubsetPolicy.ParseSubset(@"[""ext1""]");
 

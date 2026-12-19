@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    LitSSH 桌面端启动性能基准：冷/热启动耗时、空闲内存，可作为发布前回归门禁。
+    LitSSHmcp 桌面端启动性能基准：冷/热启动耗时、空闲内存，可作为发布前回归门禁。
 
 .DESCRIPTION
     以 LITSSH_PERF=1 启动 App，等待主窗口完成首帧后从

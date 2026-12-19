@@ -52,7 +52,7 @@ public class ResourceTests
     {
         var text = await new GuideResources(new StubConfig(new AppConfig())).GetGuide();
 
-        Assert.Contains("LitSSH MCP 使用指南", text);
+        Assert.Contains("LitSSHmcp 使用指南", text);
         Assert.Contains("tools", text);
     }
 

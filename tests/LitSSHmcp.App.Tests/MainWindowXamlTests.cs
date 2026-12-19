@@ -366,6 +366,11 @@ public class MainWindowXamlTests
         Assert.Contains("复制全部", xaml);
         Assert.Contains("纯 SFTP", xaml);
         Assert.Contains("运行态徽章", xaml);
+        Assert.Contains("统一数据目录", xaml);
+        Assert.Contains("旧格式审计记录", xaml);
+        Assert.Contains("关于 LitSSHmcp 桌面端", xaml);
+        Assert.Contains("关于页面与版本号同步至 1.8.2", File.ReadAllText(
+            Path.Combine(root, "docs", "CHANGELOG.md")));
     }
 
     [Fact]

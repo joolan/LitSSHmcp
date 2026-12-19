@@ -618,7 +618,7 @@ public partial class AgentView : UserControl
                 ToolTip = !item.GlobalEnabled
                     ? "全局已停用：请在「AI 助手设置 → MCP 服务器」启用（会话不能反向开启）"
                     : item.Builtin
-                        ? "内置 LitSSH MCP：本机服务器/数据源/命令等运维工具（可按会话整体关闭；全局配置不受影响）"
+                        ? "内置 LitSSHmcp：本机服务器/数据源/命令等运维工具（可按会话整体关闭；全局配置不受影响）"
                         : $"外部 MCP（{item.Transport}）：第三方工具不经过本程序的审批/过滤/审计"
             };
             mi.Click += OnConnectorToggle;
@@ -642,7 +642,7 @@ public partial class AgentView : UserControl
         if (item.Builtin && item.IsEnabled)
         {
             var confirm = System.Windows.MessageBox.Show(
-                "本会话停用内置 LitSSH MCP 后，AI 将无法操作本机服务器、数据源等（仅影响本会话；全局配置不变，下个会话按全局默认）。确定停用？",
+                "本会话停用内置 LitSSHmcp 后，AI 将无法操作本机服务器、数据源等（仅影响本会话；全局配置不变，下个会话按全局默认）。确定停用？",
                 "停用内置连接器",
                 System.Windows.MessageBoxButton.OKCancel, System.Windows.MessageBoxImage.Warning);
             if (confirm != System.Windows.MessageBoxResult.OK)

@@ -889,7 +889,7 @@
                             <ui:Button Grid.Column="2" Appearance="Transparent" BorderThickness="0"
                                        Width="30" Height="30" Padding="0" Margin="8,0,0,0" HorizontalAlignment="Left"
                                        VerticalContentAlignment="Center" Click="OnConnectorsClick"
-                                       ToolTip="连接器：查看已配置的 MCP 服务器（内置 LitSSH MCP + 外部 MCP）并启用/停用；改完立即重建连接生效"
+                                       ToolTip="连接器：查看已配置的 MCP 服务器（内置 LitSSHmcp + 外部 MCP）并启用/停用；改完立即重建连接生效"
                                        AutomationProperties.Name="MCP 连接器">
                                 <ui:SymbolIcon Symbol="PlugConnected24" FontSize="15"/>
                             </ui:Button>

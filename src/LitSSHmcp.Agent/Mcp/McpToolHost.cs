@@ -6,7 +6,7 @@ using ModelContextProtocol.Client;
 namespace LitSSHmcp.Agent;
 
 /// <summary>
-/// 持有一个 MCP 客户端（<see cref="McpClient"/>）：内置 LitSSH MCP 走本机 stdio 子进程，
+/// 持有一个 MCP 客户端（<see cref="McpClient"/>）：内置 LitSSHmcp 走本机 stdio 子进程，
 /// 外部 MCP 按配置走 stdio 或 HTTP（SSE / Streamable HTTP）。工具即 <c>McpClientTool : AIFunction</c>。
 /// </summary>
 public sealed class McpToolHost : IAsyncDisposable
@@ -33,7 +33,7 @@ public sealed class McpToolHost : IAsyncDisposable
     public IReadOnlyList<McpClientTool> Tools { get; private set; } = Array.Empty<McpClientTool>();
 
     /// <summary>
-    /// 内置 LitSSH MCP（本机 stdio 子进程，路径由 <see cref="AgentPaths.ResolveLaunch"/> 解析）。
+    /// 内置 LitSSHmcp（本机 stdio 子进程，路径由 <see cref="AgentPaths.ResolveLaunch"/> 解析）。
     /// <paramref name="ownerUserId"/> 由宿主按会话注入（评估报告 D1 / §10.A.5：归因身份只能来自宿主，
     /// 子进程经环境变量读取，绝不接受工具或前端传入）；空 = "local"（桌面未登录会话）。
     /// <paramref name="sessionWorkspaceDir"/> 会话工作目录（需求 D / §5.3.1）：同样只由宿主注入，

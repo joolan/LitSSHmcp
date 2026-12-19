@@ -160,7 +160,7 @@ public class DataRootResolverTests : IDisposable
             Pending = new PendingDataRootMigration { Target = Path.Combine(_root, "target") }
         };
         var pendingMessage = DataRootStartupGuard.BuildBlockingMessage(pending);
-        Assert.Contains("桌面应用", pendingMessage);
+        Assert.Contains("LitSSHmcp 桌面端", pendingMessage);
         Assert.Contains("target", pendingMessage);
         Assert.Throws<DataDirectoryException>(() => DataRootStartupGuard.EnsureReady(pending));
 

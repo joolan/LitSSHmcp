@@ -444,7 +444,7 @@ public partial class MainWindow : FluentWindow
             _tray = new System.Windows.Forms.NotifyIcon
             {
                 Icon = _trayIcon,
-                Text = "LitSSH MCP Manager",
+                Text = "LitSSHmcp 桌面端",
                 Visible = true,
                 ContextMenuStrip = menu
             };

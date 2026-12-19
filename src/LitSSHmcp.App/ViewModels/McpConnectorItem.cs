@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace LitSSHmcp.App.ViewModels;
 
-/// <summary>会话窗口「连接器」列表里的一条 MCP 服务器（内置 LitSSH MCP 或外部 stdio/http）。</summary>
+/// <summary>会话窗口「连接器」列表里的一条 MCP 服务器（内置 LitSSHmcp 或外部 stdio/http）。</summary>
 public sealed class McpConnectorItem : INotifyPropertyChanged
 {
     private bool _isEnabled;
@@ -14,7 +14,7 @@ public sealed class McpConnectorItem : INotifyPropertyChanged
 
     public string Name { get; init; } = string.Empty;
 
-    /// <summary>是否内置 LitSSH MCP（只能启停，不能在本列表编辑传输配置）。</summary>
+    /// <summary>是否内置 LitSSHmcp（只能启停，不能在本列表编辑传输配置）。</summary>
     public bool Builtin { get; init; }
 
     /// <summary>传输方式（stdio / http）；内置恒为 stdio。</summary>

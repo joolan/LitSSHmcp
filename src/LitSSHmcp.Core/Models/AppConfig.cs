@@ -149,7 +149,7 @@ public class AgentConfig
     public ChatAgentConfig[] Agents { get; set; } = ChatAgentConfig.Defaults();
 
     /// <summary>
-    /// MCP 服务器列表：首条为内置 LitSSH MCP（Builtin=true，只能启停，传输配置固定为本机 stdio），
+    /// MCP 服务器列表：首条为内置 LitSSHmcp（Builtin=true，只能启停，传输配置固定为本机 stdio），
     /// 其余为用户自定义外部 MCP（stdio / http）。启用前必须通过连接校验。
     /// </summary>
     public AgentMcpServerConfig[] McpServers { get; set; } = AgentMcpServerConfig.Defaults();
@@ -908,7 +908,7 @@ public sealed record AgentPromptContext(string Name, string SystemPrompt, string
 /// <summary>
 /// AI 助手的一条 MCP 服务器。
 /// <list type="bullet">
-/// <item><see cref="Builtin"/>=true：内置 LitSSH MCP（本机 stdio 启动，路径见 <see cref="AgentConfig.McpServerPath"/>），不可改配置，只能启停。</item>
+/// <item><see cref="Builtin"/>=true：内置 LitSSHmcp（本机 stdio 启动，路径见 <see cref="AgentConfig.McpServerPath"/>），不可改配置，只能启停。</item>
 /// <item>外部 MCP：<see cref="Transport"/> = "stdio"（<see cref="Command"/>/<see cref="Args"/>/<see cref="Env"/>）
 /// 或 "http"（<see cref="Url"/>/<see cref="Headers"/>，支持 SSE / Streamable HTTP）。</item>
 /// </list>
@@ -920,7 +920,7 @@ public class AgentMcpServerConfig
 
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>是否内置 LitSSH MCP（内置条目固定在第一位，配置不可改）。</summary>
+    /// <summary>是否内置 LitSSHmcp（内置条目固定在第一位，配置不可改）。</summary>
     public bool Builtin { get; set; }
 
     public bool Enabled { get; set; }
@@ -952,11 +952,11 @@ public class AgentMcpServerConfig
     /// <summary>最近一次校验发现的工具数。</summary>
     public int LastToolCount { get; set; }
 
-    /// <summary>内置 LitSSH MCP 默认条目。</summary>
+    /// <summary>内置 LitSSHmcp 默认条目。</summary>
     public static AgentMcpServerConfig BuiltinDefault() => new()
     {
         Id = "litssh",
-        Name = "LitSSH MCP（内置）",
+        Name = "LitSSHmcp（内置）",
         Builtin = true,
         Enabled = true,
         Transport = "stdio",

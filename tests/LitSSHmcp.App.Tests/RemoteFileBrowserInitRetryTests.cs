@@ -17,7 +17,10 @@ public class RemoteFileBrowserInitRetryTests
         private int _listCalls;
         public int FailFirstNListCalls { get; set; }
         public string? SftpHome { get; set; }
-        public int ListCalls => _listCalls;
+        public int ListCalls => Volatile.Read(ref _listCalls);
+
+        /// <summary>非空时列目录调用会挂起，直到测试放行，用于确定性地构造并发重叠。</summary>
+        public TaskCompletionSource? ListCallGate { get; set; }
 
         public Task<bool> TestConnectionAsync(SshServerConfig server, CancellationToken ct = default)
             => Task.FromResult(true);
@@ -49,19 +52,21 @@ public class RemoteFileBrowserInitRetryTests
             CancellationToken ct = default)
             => Task.FromResult(new RemoteFileListResult { Success = true });
 
-        public Task<RemoteFileListResult> ListRemoteFilesSftpOnlyAsync(SshServerConfig server, string remotePath,
+        public async Task<RemoteFileListResult> ListRemoteFilesSftpOnlyAsync(SshServerConfig server, string remotePath,
             CancellationToken ct = default)
         {
-            _listCalls++;
-            if (_listCalls <= FailFirstNListCalls)
+            var call = Interlocked.Increment(ref _listCalls);
+            if (ListCallGate is { } gate)
+                await gate.Task;
+            if (call <= FailFirstNListCalls)
             {
-                return Task.FromResult(new RemoteFileListResult
+                return new RemoteFileListResult
                 {
                     Success = false,
                     Error = "连接竞争：SFTP 列目录超时"
-                });
+                };
             }
-            return Task.FromResult(new RemoteFileListResult
+            return new RemoteFileListResult
             {
                 Success = true,
                 Files = new[]
@@ -69,7 +74,7 @@ public class RemoteFileBrowserInitRetryTests
                     new RemoteFileInfo { Name = "app.log", FullName = remotePath + "/app.log", Size = 10, IsDirectory = false },
                     new RemoteFileInfo { Name = "data", FullName = remotePath + "/data", IsDirectory = true }
                 }
-            });
+            };
         }
 
         public Task<string?> ResolveHomeViaSftpAsync(SshServerConfig server, CancellationToken ct = default)
@@ -157,9 +162,17 @@ public class RemoteFileBrowserInitRetryTests
     {
         var (vm, ssh) = Build();
         ssh.FailFirstNListCalls = int.MaxValue;
+        // 用闸门把首轮初始化挂在列目录上，确保三次触发确实重叠，
+        // 不受 Release/CI 上续体抢先跑完的调度时序影响。
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ssh.ListCallGate = gate;
 
         // Loaded / DataContextChanged / 面板显示可能同时到达，不能并发列三次目录。
-        await Task.WhenAll(vm.InitializeAsync(), vm.InitializeAsync(), vm.InitializeAsync());
+        var first = vm.InitializeAsync();
+        var second = vm.InitializeAsync();
+        var third = vm.InitializeAsync();
+        gate.SetResult();
+        await Task.WhenAll(first, second, third);
         Assert.Equal(4, ssh.ListCalls);
     }
 

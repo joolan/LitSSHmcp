@@ -34,7 +34,7 @@ public class UsageGuideTools
         _jobManager = jobManager;
 
     [McpServerTool(Name = "mcp_usage_guide", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("获取LitSSH MCP使用指南(意图路由/取ID/错误处理)。不确定用哪个工具时先调它; detail=summary(默认)只返回路由, detail=full 含完整工具清单")]
+    [Description("获取 LitSSHmcp 使用指南(意图路由/取ID/错误处理)。不确定用哪个工具时先调它; detail=summary(默认)只返回路由, detail=full 含完整工具清单")]
     public async Task<string> GetUsageGuide(
         [Description("summary(默认,只返回路由/关键约定,较少token)/full(含完整工具清单)")] string? detail = null)
     {
@@ -79,7 +79,7 @@ public class UsageGuideTools
         // 路由优先：App 默认按 4000 字符截断工具结果，把工具清单放最后可避免路由被裁掉。
         var guide = new Dictionary<string, object?>
         {
-            ["title"] = "LitSSH MCP 使用指南"
+            ["title"] = "LitSSHmcp 使用指南"
         };
 
         // 与 Agent 系统提示共用同一张主路由表，避免提示层与 usage guide 给出冲突建议。

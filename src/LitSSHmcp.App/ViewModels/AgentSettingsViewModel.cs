@@ -61,7 +61,7 @@ public partial class AgentSettingsViewModel : INotifyPropertyChanged
         StatusMessage = "已移除智能体（点右下角「保存」生效）";
     }
 
-    /// <summary>MCP 服务器列表（首条为内置 LitSSH MCP，只能启停；其余为可增删的外部 MCP）。</summary>
+    /// <summary>MCP 服务器列表（首条为内置 LitSSHmcp，只能启停；其余为可增删的外部 MCP）。</summary>
     public ObservableCollection<McpServerEdit> McpServers { get; } = new();
 
     private McpServerEdit? _selectedMcpServer;
@@ -1167,7 +1167,7 @@ public class McpServerEdit : INotifyPropertyChanged
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
-    /// <summary>内置 LitSSH MCP（传输配置固定，UI 只读）。</summary>
+    /// <summary>内置 LitSSHmcp（传输配置固定，UI 只读）。</summary>
     public bool Builtin { get; set; }
 
     private string _name = string.Empty;
@@ -1277,7 +1277,7 @@ public class McpServerEdit : INotifyPropertyChanged
     public AgentMcpServerConfig ToModel() => new()
     {
         Id = string.IsNullOrWhiteSpace(Id) ? Guid.NewGuid().ToString("N") : Id,
-        Name = string.IsNullOrWhiteSpace(Name) ? (Builtin ? "LitSSH MCP（内置）" : "MCP 服务器") : Name.Trim(),
+        Name = string.IsNullOrWhiteSpace(Name) ? (Builtin ? "LitSSHmcp（内置）" : "MCP 服务器") : Name.Trim(),
         Builtin = Builtin,
         Enabled = Enabled,
         Transport = Builtin ? "stdio" : (IsHttp ? "http" : "stdio"),

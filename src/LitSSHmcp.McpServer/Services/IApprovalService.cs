@@ -494,7 +494,7 @@ public class DesktopApprovalService : IApprovalService
 
         var timeoutMs = (uint)Math.Max(1, options.TimeoutSeconds > 0 ? options.TimeoutSeconds : 300) * 1000u;
 
-        var rc = MessageBoxTimeout(IntPtr.Zero, message, "LitSSH MCP - 操作确认", flags, 0, timeoutMs);
+        var rc = MessageBoxTimeout(IntPtr.Zero, message, "LitSSHmcp - 操作确认", flags, 0, timeoutMs);
         return rc switch
         {
             IDOK => ApprovalOutcome.Approved,

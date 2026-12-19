@@ -125,46 +125,71 @@ public sealed class RemoteFileBrowserViewModel : INotifyPropertyChanged
         {
             if (_initialized)
                 return Task.CompletedTask;
-            return _initializeTask ??= InitializeCoreAsync();
+            if (_initializeTask is { IsCompleted: false })
+                return _initializeTask;
+
+            // 先在锁内占位（未完成任务），再异步启动初始化主体：
+            // 否则核心逻辑可能在占位赋值前完成并在 finally 清空占位，
+            // 导致并发的 Loaded / DataContextChanged / 面板显示各自发起一轮重试。
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _initializeTask = tcs.Task;
+            _ = RunInitializeAsync(tcs);
+            return tcs.Task;
+        }
+    }
+
+    private async Task RunInitializeAsync(TaskCompletionSource tcs)
+    {
+        try
+        {
+            // 让出调用线程：保证 InitializeAsync 先返回占位任务并释放锁。
+            await Task.Yield();
+            await InitializeCoreAsync();
+            tcs.TrySetResult();
+        }
+        catch (OperationCanceledException ex)
+        {
+            tcs.TrySetCanceled(ex.CancellationToken);
+        }
+        catch (Exception ex)
+        {
+            tcs.TrySetException(ex);
+        }
+        finally
+        {
+            lock (_initGate)
+            {
+                // 仅清空本轮占位，避免误清后续尝试的任务。
+                if (ReferenceEquals(_initializeTask, tcs.Task))
+                    _initializeTask = null;
+            }
         }
     }
 
     private async Task InitializeCoreAsync()
     {
-        // 强制异步让出：确保 InitializeAsync 在锁内先把 _initializeTask 占位赋值完成，
-        // 即使测试注入的 SFTP mock 同步返回，也不会因核心同步跑完、finally 提前清空
-        // 占位而使并发的另外几次触发各自重试。
-        await Task.Yield();
-        try
+        var maxAttempts = _initRetryDelaysMs.Count + 1;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
-            var maxAttempts = _initRetryDelaysMs.Count + 1;
-            for (var attempt = 0; attempt < maxAttempts; attempt++)
+            var saved = UiPrefs.GetString(PathKey, string.Empty);
+            var target = string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved;
+            var ok = await LoadAsync(target);
+            if (ok)
             {
-                var saved = UiPrefs.GetString(PathKey, string.Empty);
-                var target = string.IsNullOrWhiteSpace(saved) ? await ResolveHomeAsync() : saved;
-                var ok = await LoadAsync(target);
-                if (ok)
-                {
-                    _initialized = true;
-                    return;
-                }
-
-                // 只有真正加载成功才算初始化完成；失败则退避重试，覆盖连接竞争窗口。
-                if (attempt < _initRetryDelaysMs.Count)
-                {
-                    StatusMessage = $"读取失败，正在重试（{attempt + 1}/{_initRetryDelaysMs.Count}）…";
-                    var delay = _initRetryDelaysMs[attempt];
-                    if (delay > 0)
-                        await Task.Delay(delay);
-                }
+                _initialized = true;
+                return;
             }
-            // 全部重试仍失败：占位在 finally 清空，保留下次触发自愈的机会。
+
+            // 只有真正加载成功才算初始化完成；失败则退避重试，覆盖连接竞争窗口。
+            if (attempt < _initRetryDelaysMs.Count)
+            {
+                StatusMessage = $"读取失败，正在重试（{attempt + 1}/{_initRetryDelaysMs.Count}）…";
+                var delay = _initRetryDelaysMs[attempt];
+                if (delay > 0)
+                    await Task.Delay(delay);
+            }
         }
-        finally
-        {
-            lock (_initGate)
-                _initializeTask = null;
-        }
+        // 全部重试仍失败：占位在 RunInitializeAsync 的 finally 清空，保留下次触发自愈的机会。
     }
 
     private async Task<string> ResolveHomeAsync()

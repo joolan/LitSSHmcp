@@ -11,7 +11,7 @@ public enum ApprovalScope
     Session
 }
 
-/// <summary>当前审批轮次：由 LitSSH 助手在每条用户消息开始时经 mcp_approval_round 更新（进程级单例）。</summary>
+/// <summary>当前审批轮次：由 LitSSHmcp 助手在每条用户消息开始时经 mcp_approval_round 更新（进程级单例）。</summary>
 public sealed class ApprovalRoundTracker
 {
     private readonly object _gate = new();

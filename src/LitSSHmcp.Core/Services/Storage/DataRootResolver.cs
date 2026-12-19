@@ -136,7 +136,7 @@ public static class DataRootResolver
                 Status = DataRootStartupStatus.Error,
                 ErrorMessage =
                     $"数据目录 {dataDir} 下未找到 config.json（期望路径：{configPath}；锚点文件：{anchorPath}）。" +
-                    "请启动 LitSSH 桌面应用在 设置 → 存储维护 中修复数据目录，或删除锚点文件恢复默认目录。",
+                    "请启动 LitSSHmcp 桌面端在 设置 → 存储维护 中修复数据目录，或删除锚点文件恢复默认目录。",
                 Anchor = anchor,
                 AnchorExists = true
             };

@@ -8,7 +8,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                 <ui:SymbolIcon Symbol="Info24" FontSize="22" Margin="0,0,8,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource AppAccentBrush}"/>
-                <TextBlock Text="关于 LitSSH MCP" FontSize="{DynamicResource AppFontSizeTitle}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="关于 LitSSHmcp 桌面端" FontSize="{DynamicResource AppFontSizeTitle}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <Border x:Name="VersionBadge" Background="{DynamicResource AppSurfaceAltBrush}"
                         BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="1"
                         CornerRadius="{DynamicResource AppRadiusS}" Padding="8,2" Margin="10,0,0,0"
@@ -23,19 +23,20 @@
             <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,10">
                 <StackPanel>
                     <TextBlock Text="最近更新亮点" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 配置导入 / 导出：新增明文导出闸门（连续运行 24 小时进入 30 分钟窗口，每次重新校验解锁密码，5 次错误重置）；明文文件不含应用锁哈希 / 盐，明文导入保留本机解锁密码并可选择先备份、明确展示备份路径。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 统一数据目录：只配置一个数据目录，锚点指针 + fail-closed 启动门卫；目标目录已有内容可选「覆盖迁移 / 仅切换指针」，失败或取消自动回滚并保留备份；启动时收编旧默认工作区与历史覆盖目录，旧目录清理区分锚点目录。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 迁移与备份加固：SQLite 数据库迁移改用在线备份并剔除残留 WAL/SHM/Journal，补上 CLI 与其它 App 实例进程阻断；备份/恢复 audit.db 时附带签名密钥并清理残留日志，旧备份无密钥时保留现有密钥；审计日志平台操作页签聚合 Jenkins / Kubernetes 操作记录。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 审计哈希链兼容与提示：识别旧版 MCP / CLI 写入的旧格式审计记录（不再误报为「记录被篡改」），给出历史记录范围与版本不同步处理步骤；校验与写入共用跨进程锁并在单事务快照内读取，避免并发写入或归档期间误报。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• AI 助手性能：长期记忆维护改为每进程后台调度一次 + 单连接单事务批量写入，记忆资产按需回填；切换会话 / 首次打开 AI 面板由数秒卡顿降至约百毫秒；性能诊断页改为从文件尾回读日志，刷新开销与日志长度无关。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• AI 运维助手增强：新增本地 Harness（ops_glob / ops_grep / ops_edit 精确编辑、确定性 Hooks、证据账本与幂等、tool_catalog）；快照工具支持 key 指标下钻，体检补充 systemd --user 与 sudo 白名单；终端变更自动归档运维文档，长任务停滞检测与场景适配索引；AI / 终端 / 数据源上下文改为增量注入。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• AI 安全护栏：系统提示补充网络 / 连通性高危变更约束——执行前说明影响面并确认带外恢复通道，无带外通道或影响不明时不执行，回滚命令可独立执行且不依赖当前 SSH 会话存活；变更后先验证连通性再给结论。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 数据源 AI 与长期记忆：记忆资产召回支持表 / 字段经验与 golden set 门禁；数据源 AI 接入长期记忆与候选经验草稿（草稿需人工确认生效），表结构/列缓存复用到工具实例；SQL 结果与执行计划分析更完整。"/>
                     <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 终端选择与复制：选区锚定缓冲区绝对行，滚轮 / 边缘自动滚动可跨屏扩展；悬浮条、断连提示与本地终端均可一键复制全部输出，软换行按逻辑行还原。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 远程文件纯 SFTP：列目录不再执行 shell 命令，/sbin/nologin 账号也能浏览；属性显示符号链接指向、目录大小按需计算，下载文件名自动清洗非法字符。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 资源监控：磁盘按挂载分区展示使用率、已用 / 总量与可用空间，不再只显示根分区。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 工具箱快速启动与运行态：13 个内置工具统一分发；代理 / DNS / HTTP 文件服务器显示「运行中 / 即将到期 / 异常」徽章与汇总条。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• AI 长期记忆：设置界面可配置召回阈值，历史资产归属回填，事件自动蒸馏经验草稿，新增召回遥测与 golden set 回归门禁。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• SQL Server / SQLite 数据源正式接入：SQL Server 支持 sys.* 对象浏览、SHOWPLAN_XML 执行计划、DMV 诊断、命名实例与 TLS；SQLite 支持本机或远程 SSH 文件只读分析（远程需 sqlite3 3.33+，可指定 sqlite3 路径）、PRAGMA 元数据与 EXPLAIN QUERY PLAN。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 数据库工作台：表 / 视图 / 存储过程对象树；右键或双击查看视图 / 存储过程定义（只读代码窗口，含行号与可拖动滚动条）；SQL Server 2008 及更早自动使用 TOP 兼容分页，不再报 OFFSET 语法错误。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 文件传输：新增 FTP / FTPS / SFTP 站点管理、双栏传输、并发/续传/暂停/限速和覆盖策略；FTPS 支持自定义 CA、SHA-256 证书固定、客户端证书、TLS 1.2/1.3 与 HTTP/SOCKS 代理。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 局域网代理：工具箱新增 HTTP / SOCKS5 双协议正向代理，支持账号 PBKDF2 哈希、匿名开关、客户端 IP/CIDR 白名单、域名白/黑名单、目标端口/私有地址策略、临时 2 小时自动停止与防火墙 UAC 一键放行；支持活动连接查看/断开、账号与策略热更新、认证失败限速与审计、网卡地址选择、上游 HTTP/SOCKS5 代理链；配置 http-socks-proxy.json 已纳入存储统计和定时备份。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 简易 HTTP 文件服务器：工具箱新增局域网文件共享，浏览器即可浏览、下载、文件夹 ZIP 与上传指定目录；默认端口 8088、匿名只读，上传默认关闭且开启后默认要求单一口令；支持 Range、UTF-8、同名自动重命名、路径沙箱、CSRF/IP 会话、临时 120 分钟自动停止与 UAC URL ACL；配置 file-server.json 已纳入存储统计和定时备份。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• Jenkins 任务搜索与备份提示：任务搜索支持名称 / 路径 / 描述 + 多关键词，Esc 清空；备份计划与恢复向导补充 DPAPI 跨电脑 / 跨用户无法解密的提示。"/>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 稳定性：托盘图标改为进程级单例，修复重复图标；远程回收站大小显示更准确，在线编辑器关闭流程增加防重入。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 远程文件纯 SFTP：列目录不再执行 shell 命令，/sbin/nologin 账号也能浏览；属性显示符号链接指向、目录大小按需计算，下载文件名自动清洗非法字符；远程文件初始化失败自动退避重试并合并并发触发，失败保留旧列表与路径；在线编辑器支持多 Tab、冲突 Diff、远端备份历史与恢复。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 文件传输：FTP / FTPS / SFTP 站点管理、双栏传输、并发 / 续传 / 暂停 / 限速与覆盖策略；FTPS 支持自定义 CA、SHA-256 证书固定、客户端证书、TLS 1.2/1.3 与 HTTP/SOCKS 代理；传输队列取消与立即复用不再被后台续体抢占状态或丢任务。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 工具箱快速启动与运行态：13 个内置工具统一分发；代理 / DNS / HTTP 文件服务器显示「运行中 / 即将到期 / 异常」徽章与汇总条；局域网 HTTP / SOCKS5 代理支持账号 PBKDF2 哈希、IP / 域名 / 端口策略、上游代理链与 UAC 防火墙放行；简易 HTTP 文件服务器支持 Range、文件夹 ZIP、上传认证与临时自动停止。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 配置导入 / 导出：新增明文导出闸门（连续运行 24 小时进入 30 分钟窗口，每次重新校验解锁密码，5 次错误重置）；明文文件不含应用锁哈希 / 盐，明文导入保留本机解锁密码并可选择先备份、明确展示备份路径。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 资源监控与数据库工作台：磁盘按挂载分区展示使用率、已用 / 总量与可用空间；SQL Server / SQLite 数据源正式接入；表 / 视图 / 存储过程对象树、定义查看、SQL Server 2008 兼容分页与计划；远程桌面 RDP / VNC、Jenkins、Kubernetes、资产拓扑与快照能力保持同步。"/>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,3" Text="• 界面与稳定性：主窗口、标题栏、托盘提示与关于页统一使用「LitSSHmcp 桌面端」；托盘图标进程级单例避免重复图标；修复 SFTP 传输队列取消竞态与远程文件并发初始化竞态，在线编辑器关闭流程增加防重入，远程回收站大小显示更准确。"/>
                 </StackPanel>
             </Border>
 
@@ -53,7 +54,7 @@
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap" Margin="0,0,0,4"
                                Text="启动时会展示无标题栏免责声明：本项目仅供学习交流，未经严格验证，请勿用于生产环境；并说明隐私立场——不设开发者后台、无遥测回传，AI 内容发往你在软件设置中自行填写的模型，敏感场景可改用本地大模型；只有“继续”会进入程序，关闭窗口或“不同意并退出”会退出；可选择“本月不再提示”，下个月会再次提示。"/>
-                    <TextBlock Text="Copyright (c) 2026 LitSSH" Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                    <TextBlock Text="Copyright (c) 2026 LitSSHmcp" Foreground="{DynamicResource AppTextSecondaryBrush}"/>
                 </StackPanel>
             </Border>
 

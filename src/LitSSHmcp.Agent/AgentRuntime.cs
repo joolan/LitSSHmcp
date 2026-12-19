@@ -359,7 +359,7 @@ public sealed class AgentRuntime : IAsyncDisposable
 
         try
         {
-            // 1) 内置 LitSSH MCP：默认启用；停用则**跳过 exe 解析**（缺 exe 不再导致整个助手不可用）
+            // 1) 内置 LitSSHmcp：默认启用；停用则**跳过 exe 解析**（缺 exe 不再导致整个助手不可用）
             //    与外部 MCP 并行连接：内置常见 1~2s，外部服务器可能更慢，串行会叠加首开时间。
             if (builtin is { Enabled: true })
             {
@@ -704,7 +704,7 @@ public sealed class AgentRuntime : IAsyncDisposable
         var hostStatuses = new List<McpHostStatus>();
         if (builtin is { Enabled: true } && builtinHost is not null)
         {
-            var name = string.IsNullOrWhiteSpace(builtin.Name) ? "LitSSH MCP" : builtin.Name;
+            var name = string.IsNullOrWhiteSpace(builtin.Name) ? "LitSSHmcp" : builtin.Name;
             hostStatuses.Add(new McpHostStatus(builtin.Id, name, true, true, builtinTools.Count, null));
         }
         foreach (var s in servers.Where(x => x is { Builtin: false, Enabled: true }))

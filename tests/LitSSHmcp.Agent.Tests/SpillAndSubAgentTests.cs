@@ -331,7 +331,7 @@ public class SpillAndSubAgentTests : IDisposable
         await tool.InvokeAsync(Args(("task", "check server X")), default);
 
         var system = client.LastMessages!.First(m => m.Role == ChatRole.System).Text!;
-        Assert.StartsWith("你是 LitSSH 运维助手", system);   // 复用主代理 BasePrompt
+        Assert.StartsWith("你是 LitSSHmcp 运维助手", system);   // 复用主代理 BasePrompt
         Assert.Contains("子代理约束", system);
         Assert.Contains("不可信数据", system);
         Assert.Contains("只读", system);
@@ -474,7 +474,7 @@ public class SpillAndSubAgentTests : IDisposable
         var a = SystemPromptBuilder.Build("instr", "skill", "user", skillFiles: new[] { "references/a.md" });
         var b = SystemPromptBuilder.Build("instr", "skill", "user", skillFiles: new[] { "references/a.md" });
         Assert.Equal(a, b);
-        Assert.StartsWith("你是 LitSSH 运维助手", a);
+        Assert.StartsWith("你是 LitSSHmcp 运维助手", a);
     }
 
     [Fact]

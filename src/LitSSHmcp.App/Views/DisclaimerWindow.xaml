@@ -14,7 +14,7 @@
 
         <ScrollViewer Grid.Row="0" Margin="20,20,20,0" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="LitSSH MCP · 使用免责声明"
+                <TextBlock Text="LitSSHmcp · 使用免责声明"
                            FontSize="{DynamicResource AppFontSizeTitle}" FontWeight="SemiBold"/>
                 <TextBlock Text="请在继续使用前阅读以下内容。" Margin="0,6,0,14"
                            Foreground="{DynamicResource AppTextSecondaryBrush}"/>

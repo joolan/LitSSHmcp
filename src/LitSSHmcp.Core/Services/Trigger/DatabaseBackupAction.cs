@@ -466,7 +466,7 @@ public static class DatabaseBackupAction
             await using var target = (Stream)(gzip ? new GZipStream(fs, CompressionLevel.Fastest) : fs);
             await using var writer = new StreamWriter(target, new UTF8Encoding(false));
 
-            await writer.WriteLineAsync("-- LitSSH MCP 托管导出（未使用 mysqldump，DDL 为 SHOW CREATE TABLE 结果）");
+            await writer.WriteLineAsync("-- LitSSHmcp 托管导出（未使用 mysqldump，DDL 为 SHOW CREATE TABLE 结果）");
             await writer.WriteLineAsync($"-- 数据源: {ds.Name}  库: {database}  时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             await writer.WriteLineAsync("SET NAMES utf8mb4;");
             await writer.WriteLineAsync("SET FOREIGN_KEY_CHECKS=0;");
@@ -571,7 +571,7 @@ public static class DatabaseBackupAction
             await using var target = (Stream)(gzip ? new GZipStream(fs, CompressionLevel.Fastest) : fs);
             await using var writer = new StreamWriter(target, new UTF8Encoding(false));
 
-            await writer.WriteLineAsync("-- LitSSH MCP 托管导出（未使用 pg_dump，DDL 由 information_schema 生成）");
+            await writer.WriteLineAsync("-- LitSSHmcp 托管导出（未使用 pg_dump，DDL 由 information_schema 生成）");
             await writer.WriteLineAsync($"-- 数据源: {ds.Name}  库: {database}  时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             await writer.WriteLineAsync("SET client_encoding = 'UTF8';");
             await writer.WriteLineAsync("SET standard_conforming_strings = on;");

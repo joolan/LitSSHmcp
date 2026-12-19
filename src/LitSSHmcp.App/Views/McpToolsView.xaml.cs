@@ -131,7 +131,7 @@ public partial class McpToolsView : UserControl
         var aligned = groupKeys.Length == ToolGroups.All.Length
                       && ToolGroups.All.All(g => groupKeys.Contains(g, StringComparer.OrdinalIgnoreCase));
 
-        var head = string.IsNullOrEmpty(prefix) ? "LitSSH MCP 工具说明" : prefix;
+        var head = string.IsNullOrEmpty(prefix) ? "LitSSHmcp 工具说明" : prefix;
         var groupText = aligned
             ? $"{groupKeys.Length} 个分组"
             : $"{groupKeys.Length} 个分组（与「工具分组设置」不一致!）";

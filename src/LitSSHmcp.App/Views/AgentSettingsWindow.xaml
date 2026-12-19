@@ -765,7 +765,7 @@
                                     <!-- 内置条目：只说明来路，配置见「助手设置 → MCP 服务器 exe 路径」 -->
                                     <StackPanel Visibility="{Binding SelectedMcpServer.Builtin, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6">
                                         <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource AppTextSecondaryBrush}"
-                                                   Text="内置 LitSSH MCP：本机 stdio 子进程，exe 路径在「助手设置 → MCP 服务器 exe 路径」配置；此处只能启用/停用（停用后 AI 将没有本机服务器/数据源等运维工具）。"/>
+                                                   Text="内置 LitSSHmcp：本机 stdio 子进程，exe 路径在「助手设置 → MCP 服务器 exe 路径」配置；此处只能启用/停用（停用后 AI 将没有本机服务器/数据源等运维工具）。"/>
                                     </StackPanel>
 
                                     <!-- stdio（外部） -->

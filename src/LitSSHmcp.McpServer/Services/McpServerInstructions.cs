@@ -13,7 +13,7 @@ public static class McpServerInstructions
     public static string Build(IReadOnlySet<string> enabled)
     {
         var sb = new StringBuilder();
-        sb.Append("LitSSH MCP: 在本机通过 SSH 运维服务器、访问 MySQL/PostgreSQL/Redis 数据源, 并做跨机故障排查。\n");
+        sb.Append("LitSSHmcp: 在本机通过 SSH 运维服务器、访问 MySQL/PostgreSQL/Redis 数据源, 并做跨机故障排查。\n");
         sb.Append("使用约定:\n");
 
         var families = ToolGroups.All.Where(enabled.Contains).Select(ToolGroups.Display).ToArray();

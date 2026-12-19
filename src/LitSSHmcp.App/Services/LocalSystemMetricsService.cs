@@ -51,7 +51,7 @@ public sealed record LocalSystemSnapshot(
 }
 
 /// <summary>
-/// 本机（运行 LitSSH 的 Windows 电脑）指标采集。仅采集本地数据，不联网、不写入配置。
+/// 本机（运行 LitSSHmcp 的 Windows 电脑）指标采集。仅采集本地数据，不联网、不写入配置。
 /// CPU / 内存 / 网络按采样间隔计算增量；进程 TOP 与磁盘容量做节流缓存，避免频繁枚举。
 /// </summary>
 public sealed class LocalSystemMetricsService : IDisposable

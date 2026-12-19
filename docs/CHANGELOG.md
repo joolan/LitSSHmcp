@@ -73,6 +73,7 @@
 
 ### 修复
 
+- **SFTP 传输队列取消竞态（Release / CI 偶发）**：`TransferQueueViewModel.CancelAll` 原先先触发取消、后写「取消中…」，后台传输续体可能抢先落为「已取消」，甚至已完成后又被覆盖停在「取消中…」；同时取消后立刻入队的新任务若撞上旧泵尚未退出，会因 `Pump` 的 `_running` 检查被忽略，而旧泵 `finally` 又因旧令牌已取消不续泵导致任务卡在「排队中」。现改为锁内先快照待取消项与当前令牌并标记状态（当前项「取消中…」、排队项「已取消」）、再触发取消，`_current/_currentCts` 与泵收尾均在锁内同步，完成时统一将「取消中…」收敛为「已取消」；泵退出时只要仍有排队项就继续泵（无论旧令牌是否取消）。`SftpTransferQueueTests` 的取消用例改为不响应取消令牌的确定性假实现以稳定验证过渡态，并新增立即入队回归测试 1 项。
 - **AI 助手切会话 / 首开卡顿：每次装配 Runtime 都同步重跑记忆维护（实测 2~5 秒，且在 UI 线程续体上）**：`AgentRuntime.TryCreateMemoryAsync` 每次 `StartAsync` 都 `await RunMemoryMaintenanceAsync`。其中 `ExperienceDistiller` 对每条已解决事件各开一次连接/事务调 `AddDraftAsync`，本地 61 条事件即使草稿全部已存在（0 新增）仍耗 2~5 秒；`MemoryAssetBackfiller` 先全表 `LIKE '%serverId%'` 扫 `agent_messages` 再判断有无待回填 raw，回填逐条提交。结果每切一次会话/首开 AI 面板就卡数秒，并反复产生 GC 压力。现：
   - `AgentMemoryStore` 新增 `AddDraftsAsync`（单连接单事务批量 `INSERT OR IGNORE`，返回实际新增数）与 `SetRawAttributionsAsync`（批量事务更新未判定 raw）；`ExperienceDistiller` 改为整理后一次批量写入，`MemoryAssetBackfiller` 先查待回填 raw、为空直接返回，非空才查会话线索并批量写回。
   - 维护改为每进程只调度一次并后台执行（`ScheduleMemoryMaintenance`），不再阻塞会话装配；`StartAsync` 内部 await 统一 `ConfigureAwait(false)`，`AgentViewModel.EnsureRuntimeAsync` 用 `Task.Run` 在后台装配（先快照 provider/agent/技能/子集等参数，避免后台线程读 VM 属性）。

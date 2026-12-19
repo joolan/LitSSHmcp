@@ -132,23 +132,30 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
     /// <summary>取消当前传输与所有排队任务。</summary>
     public void CancelAll()
     {
-        try { _queueCts?.Cancel(); } catch { /* ignore */ }
-        try { _currentCts?.Cancel(); } catch { /* ignore */ }
-
         List<Job> canceled;
+        Job? current;
+        CancellationTokenSource? queueCts;
+        CancellationTokenSource? currentCts;
+        // 先锁内把状态和待取消令牌快照出来，再触发取消：避免后台继续体抢先把状态改成「已取消」，
+        // 或完成后又被告警成「取消中…」；待取消项与当前项同批处理，保证队列仍可立即复用。
         lock (_pending)
         {
             canceled = _pending.ToList();
             _pending.Clear();
+            current = _current;
+            queueCts = _queueCts;
+            currentCts = _currentCts;
+            foreach (var job in canceled)
+                job.Item.SetStatus("已取消", false);
+            if (current is not null)
+            {
+                current.Item.Status = "取消中…";
+                current.Item.CanCancel = false;
+            }
         }
-        foreach (var job in canceled)
-            job.Item.SetStatus("已取消", false);
 
-        if (_current is not null)
-        {
-            _current.Item.Status = "取消中…";
-            _current.Item.CanCancel = false;
-        }
+        try { queueCts?.Cancel(); } catch { /* ignore */ }
+        try { currentCts?.Cancel(); } catch { /* ignore */ }
     }
 
     /// <summary>取消单个任务：排队中的直接移除；正在传输的请求取消并尽快停止。</summary>
@@ -157,6 +164,7 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
         if (item is null)
             return;
 
+        CancellationTokenSource? currentCts = null;
         lock (_pending)
         {
             var index = _pending.FindIndex(job => ReferenceEquals(job.Item, item));
@@ -166,14 +174,16 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
                 item.SetStatus("已取消", false);
                 return;
             }
-        }
 
-        if (ReferenceEquals(_current?.Item, item))
-        {
-            item.Status = "取消中…";
-            item.CanCancel = false;
-            try { _currentCts?.Cancel(); } catch { /* ignore */ }
+            if (ReferenceEquals(_current?.Item, item))
+            {
+                item.Status = "取消中…";
+                item.CanCancel = false;
+                currentCts = _currentCts;
+            }
         }
+        if (currentCts is not null)
+            try { currentCts.Cancel(); } catch { /* ignore */ }
     }
 
     private bool HasPending()
@@ -186,11 +196,17 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
 
     private async Task PumpAsync()
     {
-        if (_running)
-            return;
-        _running = true;
         var cts = new CancellationTokenSource();
-        _queueCts = cts;
+        lock (_pending)
+        {
+            if (_running)
+            {
+                cts.Dispose();
+                return;
+            }
+            _running = true;
+            _queueCts = cts;
+        }
         try
         {
             while (!cts.IsCancellationRequested)
@@ -222,11 +238,18 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
         }
         finally
         {
-            var cancelled = cts.IsCancellationRequested;
-            _running = false;
-            _queueCts = null;
+            bool hasPending;
+            lock (_pending)
+            {
+                if (ReferenceEquals(_queueCts, cts))
+                    _queueCts = null;
+                _running = false;
+                hasPending = _pending.Count > 0;
+            }
             cts.Dispose();
-            if (!cancelled && HasPending())
+            // 取消全部后立即入队的新任务可能撞上旧泵尚未退出而被忽略；退出时只要还有排队项就继续泵，
+            // 不能因旧 cts.IsCancellationRequested 为 true 而丢弃它们。
+            if (hasPending)
                 Pump();
         }
     }
@@ -240,8 +263,11 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
         }
 
         using var jobCts = CancellationTokenSource.CreateLinkedTokenSource(queueToken);
-        _current = job;
-        _currentCts = jobCts;
+        lock (_pending)
+        {
+            _current = job;
+            _currentCts = jobCts;
+        }
         var ct = jobCts.Token;
 
         job.Item.SetStatus("进行中…", true);
@@ -309,11 +335,19 @@ public sealed class TransferQueueViewModel : INotifyPropertyChanged
         }
         finally
         {
-            _current = null;
-            _currentCts = null;
+            lock (_pending)
+            {
+                if (ReferenceEquals(_current, job))
+                {
+                    _current = null;
+                    _currentCts = null;
+                }
+            }
         }
 
-        if (ct.IsCancellationRequested && !job.Item.Status.StartsWith("已取消", StringComparison.Ordinal))
+        // 与 CancelAll 锁内标记「取消中…」并发时，最终统一落为「已取消」，不允许停在中间态。
+        if (job.Item.Status == "取消中…" ||
+            (ct.IsCancellationRequested && !job.Item.Status.StartsWith("已取消", StringComparison.Ordinal)))
             job.Item.SetStatus("已取消", false);
 
         sw.Stop();

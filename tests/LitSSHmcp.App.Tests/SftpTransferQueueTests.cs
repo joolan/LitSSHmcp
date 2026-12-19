@@ -91,12 +91,14 @@ public class SftpTransferQueueTests
     {
         var ssh = new FakeSsh();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        ssh.UploadHandler = async (path, ct) =>
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // 当前文件不响应取消令牌（模拟部分底层实现），用于稳定观察「取消中…」过渡态与最终强制取消。
+        ssh.UploadHandler = async (path, _) =>
         {
             if (path.EndsWith("a.txt", StringComparison.Ordinal))
             {
                 started.TrySetResult();
-                await Task.Delay(Timeout.Infinite, ct);
+                await release.Task;
             }
             return new FileTransferResult { Success = true };
         };
@@ -111,6 +113,8 @@ public class SftpTransferQueueTests
 
         Assert.Equal("取消中…", a.Status);
         Assert.Equal("已取消", b.Status);
+        Assert.False(a.CanCancel);
+        release.TrySetResult();
         await WaitForAsync(() => a.Status == "已取消");
 
         // 取消后队列仍可继续使用。
@@ -118,6 +122,41 @@ public class SftpTransferQueueTests
         queue.EnqueueUpload(new[] { Local("c.txt") }, "/tmp");
         var c = Item(queue, "c.txt");
         await WaitForAsync(() => c.Status.StartsWith("完成", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Enqueue_right_after_cancel_all_is_not_lost_when_old_pump_is_still_unwinding()
+    {
+        var ssh = new FakeSsh();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var afterUploadGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new TransferQueueViewModel(ssh, Server, afterUpload: () => afterUploadGate.Task);
+        ssh.UploadHandler = async (path, _) =>
+        {
+            if (path.EndsWith("a.txt", StringComparison.Ordinal))
+            {
+                started.TrySetResult();
+                await release.Task;
+            }
+            return new FileTransferResult { Success = true };
+        };
+
+        queue.EnqueueUpload(new[] { Local("a.txt"), Local("b.txt") }, "/tmp");
+        await started.Task;
+        queue.CancelAll();
+        release.TrySetResult();
+        var a = Item(queue, "a.txt");
+        await WaitForAsync(() => a.Status == "已取消");
+
+        // 旧泵仍停在 afterUpload 回调里（_running=true），此时立刻入队的新任务不能因 Pump 被忽略而丢失。
+        ssh.UploadHandler = (_, _) => Task.FromResult(new FileTransferResult { Success = true });
+        var c = new LocalFsItem { Name = "c.txt", FullName = "C:\\tmp\\c.txt" };
+        queue.EnqueueUpload(new[] { c }, "/tmp");
+        var item = Item(queue, "c.txt");
+        Assert.NotEqual("完成", item.Status);
+        afterUploadGate.TrySetResult();
+        await WaitForAsync(() => item.Status.StartsWith("完成", StringComparison.Ordinal));
     }
 
     private static LocalFsItem Local(string name) => new() { Name = name, FullName = "C:\\tmp\\" + name };

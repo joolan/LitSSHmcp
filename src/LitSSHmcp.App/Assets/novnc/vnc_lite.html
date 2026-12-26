@@ -61,6 +61,15 @@
 
         let rfb;
         let desktopName;
+        let authFailure = "";
+
+        // Credentials are accumulated across "credentialsrequired" events.
+        // Some servers (macOS Screen Sharing / ARD, VeNCrypt Plain, XVP)
+        // require BOTH a username and a password. Sending only the password
+        // replaces the whole credentials object inside noVNC, so the missing
+        // username makes it emit "credentialsrequired" again and again
+        // (an endless password prompt). Always merge with what we have.
+        const credentials = {};
 
         // When this function is called we have
         // successfully connected to a server
@@ -70,18 +79,44 @@
 
         // This function is called when we are disconnected
         function disconnectedFromServer(e) {
-            if (e.detail.clean) {
+            if (authFailure) {
+                status(authFailure);
+            } else if (e.detail.clean) {
                 status("Disconnected");
             } else {
                 status("Something went wrong, connection is closed");
             }
         }
 
+        // Authentication failed (wrong password/username, unsupported scheme, ...)
+        function securityFailed(e) {
+            const reason = e.detail && e.detail.reason ? " (" + e.detail.reason + ")" : "";
+            authFailure = "认证失败" + reason + "，请检查账号 / 密码后重新打开连接";
+        }
+
         // When this function is called, the server requires
-        // credentials to authenticate
+        // credentials to authenticate. e.detail.types lists every field the
+        // negotiated security scheme needs (e.g. ["username", "password"]
+        // for Apple Remote Desktop / macOS 屏幕共享).
         function credentialsAreRequired(e) {
-            const password = prompt("Password Required:");
-            rfb.sendCredentials({ password: password });
+            const types = (e.detail && e.detail.types) || ["password"];
+            for (const type of types) {
+                if (credentials[type] !== undefined) continue;
+                const label = type === "username" ? "Username Required:"
+                            : type === "target" ? "Target Required:"
+                            : "Password Required:";
+                const value = prompt(label);
+                if (value === null) {   // 用户取消：断开，避免再次触发该事件
+                    authFailure = "认证已取消";
+                    status(authFailure);
+                    rfb.disconnect();
+                    return;
+                }
+                credentials[type] = value;
+            }
+            // sendCredentials() replaces the entire credentials object,
+            // so pass the merged set rather than a single field.
+            rfb.sendCredentials({ ...credentials });
         }
 
         // When this function is called we have received
@@ -97,6 +132,10 @@
             rfb.sendCtrlAltDel();
             return false;
         }
+
+        // 供宿主（WebView2 ExecuteScriptAsync）在全屏操作栏中调用；
+        // type="module" 的函数默认不在 window 上，需要显式暴露。
+        window.__litsshSendCtrlAltDel = sendCtrlAltDel;
 
         // Show a status text in the top bar
         function status(text) {
@@ -123,8 +162,9 @@
             return defaultValue;
         }
 
-        // Sensitive values (bridge token / VNC password) are passed in the URL
-        // fragment so they never reach the HTTP server, logs or Referer headers.
+        // Sensitive values (bridge token / VNC username + password) are passed
+        // in the URL fragment so they never reach the HTTP server, logs or
+        // Referer headers.
         function readFragmentVariable(name) {
             const hash = window.location.hash.startsWith('#')
                 ? window.location.hash.slice(1)
@@ -139,11 +179,15 @@
         // By default, use the host and port of server that served this file.
         const host = readQueryVariable('host', window.location.hostname);
         let port = readQueryVariable('port', window.location.port);
+        const username = readFragmentVariable('username');
         const password = readFragmentVariable('password');
         const token = readFragmentVariable('token');
         const path = readQueryVariable('path', 'websockify');
 
-        // Remove token/password from the address bar and history entry.
+        if (username !== undefined) credentials.username = username;
+        if (password !== undefined) credentials.password = password;
+
+        // Remove token/credentials from the address bar and history entry.
         if (window.location.hash) {
             history.replaceState(null, '', window.location.pathname + window.location.search);
         }
@@ -172,12 +216,13 @@
 
         // Creating a new RFB object will start a new connection
         rfb = new RFB(document.getElementById('screen'), url,
-                      { credentials: { password: password } });
+                      { credentials: { ...credentials } });
 
         // Add listeners to important events from the RFB module
         rfb.addEventListener("connect",  connectedToServer);
         rfb.addEventListener("disconnect", disconnectedFromServer);
         rfb.addEventListener("credentialsrequired", credentialsAreRequired);
+        rfb.addEventListener("securityfailure", securityFailed);
         rfb.addEventListener("desktopname", updateDesktopName);
 
         // Set parameters that can be changed on an active connection

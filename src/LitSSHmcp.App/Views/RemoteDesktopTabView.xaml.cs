@@ -127,7 +127,8 @@ public partial class RemoteDesktopTabView : UserControl
                 HideOverlay();
                 if (!await _vnc.ConnectAsync(_vm.Config, host, port))
                     return false;
-                _vm.Status = $"VNC 已连接（{via} → {host}:{port}）";
+                // 此处只代表 WebView2/桥接已启动；RFB 认证结果由内嵌页面顶部状态显示
+                _vm.Status = $"VNC 视图已启动（{via} → {host}:{port}）";
             }
             return true;
         }
@@ -141,6 +142,17 @@ public partial class RemoteDesktopTabView : UserControl
 
     private void OnRdpStateChanged(bool connected, string text)
         => _vm.Status = text;
+
+    /// <summary>全屏切换时隐藏/恢复 VNC 页面自带的顶部条；不重新导航、不重建查看器。</summary>
+    public void SetFullscreenChrome(bool fullscreen)
+        => _vnc?.SetChromeVisible(!fullscreen);
+
+    /// <summary>向远程会话发送 Ctrl+Alt+Del（当前仅 VNC / noVNC 提供该能力）。</summary>
+    public void SendCtrlAltDel()
+    {
+        if (_vm.Config.Protocol == RemoteDesktopProtocol.Vnc)
+            _vnc?.SendCtrlAltDel();
+    }
 
     private void DisposeViewer()
     {

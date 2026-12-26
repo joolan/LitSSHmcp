@@ -2,6 +2,18 @@
 
 本项目的所有重要变更都记录在此文件。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- **内嵌远程桌面全屏（mstsc 式顶部浮现操作栏）**：解决自绘标题栏（40px）+ 标签栏（~32px）+ noVNC 蓝色顶部条（~26px）+ 底部状态栏（~28px）合计约 120px 占用导致屏占比不足的问题。标签右键菜单（原有「分离为独立窗口」旁）新增**「进入全屏」**：把**当前窗口**切成无边框、铺满所在显示器（`MonitorFromWindow` + `GetMonitorInfo` 取物理像素并按 DPI 换算，覆盖任务栏区域），隐藏三行 chrome，仅显示选中标签的常驻视图；**不搬动/卸载 WebView2 与 RDP ActiveX 控件，零重连**（RDP 已有 `SmartSizing`，VNC 已有 `scaleViewport`）。鼠标进入窗口顶部 40px 热区时浮现操作栏（连接名、状态、「发送 Ctrl+Alt+Del」、「最小化」、「退出全屏」），移开自动收起，类似 mstsc 连接栏；操作栏用 **Popup**（独立 HWND）承载，以避开 WebView2 / ActiveX 的 airspace 遮挡，热区用 120ms 定时轮询 `GetCursorPos` 判断（WPF `MouseMove` 在独立 HWND 上方不触发）。VNC 蓝色顶部条由宿主从 `VncView` 用 `ExecuteScriptAsync` 注入 CSS 隐藏，`vnc_lite.html` 把 `sendCtrlAltDel` 暴露到 `window.__litsshSendCtrlAltDel` 供操作栏调用，均**不重新导航、不重建查看器**；RDP ActiveX 未暴露该接口，按钮在该协议下禁用并提示。`Esc` / `F11` 可退出或切换全屏（键盘可能被内嵌控件吞掉，以操作栏按钮为主）；全屏时临时移除 `FluentWindow` 的 `WindowChrome`（否则客户区顶部会被当作标题栏吞掉远程桌面的鼠标操作），关窗前先恢复原 `WindowStyle` / `WindowChrome` / 状态 / 尺寸，避免 `WindowLayout` 记住全屏尺寸；退出时用 `ClearValue` 恢复标签栏的 `HasSessions` 绑定。测试：新增 `RemoteDesktopFullscreenXamlTests` 5 项源码守门（菜单与 Popup、零重连切换路径、双击与最小化、标签悬浮提示、VNC 脚本注入路径）。
+
+- **远程桌面标签双击进入全屏 + 全屏操作栏「最小化」**：标签文字区双击等同于右键「进入全屏」（双击关闭按钮 / 标签栏空白不触发，且清除拖拽状态避免误触发分离），全屏时标签栏本就隐藏故不会重复进入。顶部浮现操作栏新增「最小化」：只把当前全屏窗口最小化、**不退出全屏**，方便临时操作其他功能，点击任务栏图标即恢复全屏；窗口无 `Owner` 且显式 `ShowInTaskbar=True`，任务栏按钮始终存在。恢复时由 `StateChanged` 重新调用 `ApplyFullscreenBounds` 铺满所在显示器并同步操作栏宽度，最小化 / 恢复全程不重建 WebView2 / RDP ActiveX、不重连；WPF 无边框窗口若不允许经 `WindowState` 最小化，退回 Win32 `ShowWindow(SW_MINIMIZE)` 兜底。标签悬浮提示由 `{Binding Status}`（连接状态）改为操作提示「右键查看操作（进入全屏 / 分离为独立窗口），双击进入全屏」，连接状态仍可在底部状态栏（选中标签）与全屏操作栏查看。
+
+### 修复
+
+- **内嵌 VNC 连接 macOS 屏幕共享（ARD 认证）时密码框无限弹出**：macOS 的 VNC 服务端优先协商 `ARD`（security type 30）等需要「用户名 + 密码」的认证方式，noVNC 会带 `detail.types = ["username","password"]` 触发 `credentialsrequired`；而 `vnc_lite.html` 原来只 `prompt("Password Required:")` 并调用 `rfb.sendCredentials({ password })`。由于 `sendCredentials` 会**替换** noVNC 内部的整个凭据对象，缺失的 `username` 使其再次触发同一事件，形成"输入密码回车 → 又弹密码框"的死循环，认证数据始终没有发出。现：① 按 `e.detail.types` 逐项收集缺失字段（username / password / target）并合并到已有凭据后整体发送，取消弹窗时主动断开而非继续循环；② `VncWebHost.PageUrl` 增加 `username` fragment 参数（与密码一样只走 fragment、立即从地址栏清除），`VncView` 在「自动填充凭据」开启时把配置里的账号一并传入，未配置时由页面依次弹窗询问；③ 监听 `securityfailure`，认证失败在页面顶部显示明确原因（含服务端 reason），不再只显示笼统的断连文案；④ 主窗口状态栏由「VNC 已连接」改为「VNC 视图已启动」，避免把 WebView2/桥接就绪误当成 RFB 认证成功。测试：`VncWebHostTests` 更新 `PageUrl` 调用，新增 username+password fragment 转义与源码守门用例（共 8 项）。
+
 ## [1.8.2] - 2026-12-19
 
 ### 新增

@@ -41,11 +41,15 @@ public sealed class VncWebHost : IDisposable
     /// <summary>
     /// noVNC 页面地址（供 WebView2 导航）。敏感参数放 fragment：不会进入 HTTP 请求/Referer/服务端日志，
     /// 页面脚本读取后立即 <c>history.replaceState</c> 清除；WS 握手使用随机桥接 token。
+    /// <paramref name="username"/> 用于 macOS 屏幕共享（ARD）等需要「用户名 + 密码」的认证方式；
+    /// 为空时页面会在 <c>credentialsrequired</c> 事件中按需弹窗询问。
     /// </summary>
-    public string PageUrl(string? password = null)
+    public string PageUrl(string? username = null, string? password = null)
     {
         var url = $"http://127.0.0.1:{_port}/vnc_lite.html?host=127.0.0.1&port={_port}&path=websockify&scale=true";
         var fragment = "token=" + Uri.EscapeDataString(_bridgeToken);
+        if (!string.IsNullOrEmpty(username))
+            fragment += "&username=" + Uri.EscapeDataString(username);
         if (!string.IsNullOrEmpty(password))
             fragment += "&password=" + Uri.EscapeDataString(password);
         return url + "#" + fragment;

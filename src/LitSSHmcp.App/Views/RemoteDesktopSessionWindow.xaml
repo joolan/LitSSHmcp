@@ -4,7 +4,8 @@
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="远程桌面" Height="760" Width="1100" MinWidth="720" MinHeight="480"
-        WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="None">
+        WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True" WindowBackdropType="None"
+        ShowInTaskbar="True" PreviewKeyDown="OnWindowPreviewKeyDown">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
@@ -55,7 +56,7 @@
         </ControlTemplate>
     </Window.Resources>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -64,7 +65,7 @@
         </Grid.RowDefinitions>
 
         <!-- 自绘顶部栏 -->
-        <Border Grid.Row="0" Height="40" Background="{DynamicResource AppSurfaceBrush}"
+        <Border x:Name="TitleBarChrome" Grid.Row="0" Height="40" Background="{DynamicResource AppSurfaceBrush}"
                 MouseLeftButtonDown="OnTitleBarMouseDown">
             <Grid>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,0,0,0">
@@ -92,19 +93,20 @@
         </Border>
 
         <!-- 标签栏（与「SSH 会话管理」一致：文字 + 选中下划线） -->
-        <Border Grid.Row="1" Background="{DynamicResource AppSurfaceBrush}"
+        <Border x:Name="TabBarChrome" Grid.Row="1" Background="{DynamicResource AppSurfaceBrush}"
                 BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
                 Visibility="{Binding HasSessions, Converter={StaticResource BoolToVis}}">
             <TabControl x:Name="Tabs" ItemsSource="{Binding DockedSessions}" SelectedItem="{Binding SelectedSession}"
                         Template="{StaticResource HeaderOnlyTabs}" Background="Transparent" BorderThickness="0"
-                        SelectionChanged="OnTabsSelectionChanged"
+                        SelectionChanged="OnTabsSelectionChanged" MouseDoubleClick="OnTabsMouseDoubleClick"
                         AllowDrop="True" PreviewMouseLeftButtonDown="OnTabsPreviewMouseLeftButtonDown"
                         PreviewMouseMove="OnTabsPreviewMouseMove" QueryContinueDrag="OnDragQueryContinueDrag">
                 <TabControl.ItemTemplate>
                     <DataTemplate>
-                        <StackPanel Orientation="Horizontal" ToolTip="{Binding Status}">
+                        <StackPanel Orientation="Horizontal" ToolTip="右键查看操作（进入全屏 / 分离为独立窗口），双击进入全屏">
                             <StackPanel.ContextMenu>
                                 <ContextMenu>
+                                    <MenuItem Header="进入全屏" Click="OnFullscreenItem"/>
                                     <MenuItem Header="分离为独立窗口" Click="OnDetachItem"/>
                                 </ContextMenu>
                             </StackPanel.ContextMenu>
@@ -141,9 +143,36 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="3" Background="{DynamicResource AppSurfaceBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
+        <Border x:Name="StatusBarChrome" Grid.Row="3" Background="{DynamicResource AppSurfaceBrush}" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,1,0,0">
             <TextBlock Text="{Binding SelectedSession.Status, TargetNullValue=就绪}" Margin="12,6,12,6"
                        Foreground="{DynamicResource AppTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
         </Border>
+
+        <!-- 全屏时的顶部浮现操作栏：Popup 是独立 HWND，可覆盖 WebView2 / RDP ActiveX 的 airspace 区域 -->
+        <Popup x:Name="FullscreenBar" PlacementTarget="{Binding ElementName=RootGrid}" Placement="Relative"
+               HorizontalOffset="0" VerticalOffset="0" StaysOpen="True" IsOpen="False">
+            <Border x:Name="FullscreenBarContent" Height="34" Background="{DynamicResource AppSurfaceBrush}"
+                    BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1">
+                <Grid Margin="12,0,12,0">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="FullscreenTitle" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource AppTextPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="FullscreenStatus" VerticalAlignment="Center" Margin="12,0,0,0"
+                                   FontSize="{DynamicResource AppFontSizeMicro}" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource AppTextSecondaryBrush}"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <ui:Button x:Name="FullscreenSendCad" Content="发送 Ctrl+Alt+Del" Appearance="Transparent"
+                                   Padding="10,3" Margin="0,0,8,0" Click="OnFullscreenSendCtrlAltDel"
+                                   ToolTip="向远程桌面发送 Ctrl+Alt+Del（VNC 有效；RDP ActiveX 未暴露该接口）"/>
+                        <ui:Button Content="最小化" Appearance="Transparent" Padding="10,3" Margin="0,0,8,0"
+                                   Click="OnFullscreenMinimize" AutomationProperties.Name="最小化全屏窗口"
+                                   ToolTip="最小化该全屏窗口，点击任务栏图标即可恢复全屏"/>
+                        <ui:Button Content="退出全屏" Appearance="Secondary" Padding="12,3"
+                                   Click="OnExitFullscreen" AutomationProperties.Name="退出全屏"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Popup>
     </Grid>
 </ui:FluentWindow>

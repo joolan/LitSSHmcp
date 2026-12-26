@@ -56,7 +56,7 @@ public class VncWebHostTests
             using var host = new VncWebHost(dir, "127.0.0.1", 5900);
             Assert.True(host.Start());
 
-            var url = host.PageUrl("p@ss w/rd");
+            var url = host.PageUrl(null, "p@ss w/rd");
             Assert.Contains("vnc_lite.html", url);
             Assert.Contains("path=websockify", url);
             Assert.Contains("port=" + host.Port, url);
@@ -66,6 +66,34 @@ public class VncWebHostTests
             Assert.DoesNotContain("token=", beforeFragment);
             Assert.Contains("password=p%40ss%20w%2Frd", url);   // 仅在 fragment 中且已 URL 转义
             Assert.False(string.IsNullOrEmpty(FragmentParameter(url, "token")));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
+    public void Page_url_carries_username_and_password_for_ard_authentication()
+    {
+        // macOS 屏幕共享（ARD）等认证方式需要「用户名 + 密码」；两者都只能放 fragment 且须转义。
+        var dir = Path.Combine(Path.GetTempPath(), "litssh-vnc-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using var host = new VncWebHost(dir, "127.0.0.1", 5900);
+            Assert.True(host.Start());
+
+            var url = host.PageUrl("amin@m&c", "p@ss w/rd");
+            var beforeFragment = url.Split('#')[0];
+            Assert.DoesNotContain("username=", beforeFragment);
+            Assert.DoesNotContain("password=", beforeFragment);
+            Assert.Equal("amin@m&c", FragmentParameter(url, "username"));
+            Assert.Equal("p@ss w/rd", FragmentParameter(url, "password"));
+            Assert.False(string.IsNullOrEmpty(FragmentParameter(url, "token")));
+
+            // 特殊字符转义后不得把 fragment 割裂成额外参数（token/username/password 共 3 段）
+            Assert.Equal(3, new Uri(url).Fragment.TrimStart('#').Split('&').Length);
         }
         finally
         {
@@ -161,6 +189,35 @@ public class VncWebHostTests
             await Task.WhenAny(echo, Task.Delay(1000));
             try { Directory.Delete(dir, recursive: true); } catch { /* ignore */ }
         }
+    }
+
+    [Fact]
+    public void Embedded_vnc_page_collects_every_required_credential()
+    {
+        // 源码守门：macOS 屏幕共享（ARD）要求 username + password；只发 password 会覆盖
+        // noVNC 的整个凭据对象，导致 credentialsrequired 反复触发（密码框无限弹出）。
+        var root = FindRepoRoot();
+        var page = File.ReadAllText(Path.Combine(root, "src", "LitSSHmcp.App", "Assets", "novnc", "vnc_lite.html"));
+        Assert.Contains("e.detail.types", page);
+        Assert.Contains("credentials.username = username", page);
+        Assert.Contains("rfb.sendCredentials({ ...credentials })", page);
+        Assert.DoesNotContain("sendCredentials({ password: password })", page);
+        Assert.Contains("securityfailure", page);
+
+        var view = File.ReadAllText(Path.Combine(root, "src", "LitSSHmcp.App", "Controls", "VncView.xaml.cs"));
+        Assert.Contains("PageUrl(username, password)", view);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "LitSSHmcp.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("未找到仓库根目录(含 LitSSHmcp.slnx)");
     }
 
     private static string BridgeToken(VncWebHost host)

@@ -47,8 +47,11 @@ public partial class VncView : UserControl
             if (!_host.Start())
                 throw new InvalidOperationException("无法启动本机 VNC 代理服务（端口占用？）");
 
+            // macOS 屏幕共享（ARD）等认证方式需要「用户名 + 密码」；只传密码会让 noVNC
+            // 反复触发 credentialsrequired，表现为密码框输入后无限循环弹出。
+            var username = cfg.UseLoginCredentials ? cfg.Username : null;
             var password = cfg.UseLoginCredentials ? cfg.Password : null;
-            Web.CoreWebView2.Navigate(_host.PageUrl(password));
+            Web.CoreWebView2.Navigate(_host.PageUrl(username, password));
             return true;
         }
         catch (WebView2RuntimeNotFoundException)
@@ -63,6 +66,37 @@ public partial class VncView : UserControl
             Disconnect();
             ShowError("VNC 连接失败: " + ex.Message);
             return false;
+        }
+    }
+
+    /// <summary>隐藏/显示 noVNC 页面自带的顶部条（全屏时使用）；仅注入 CSS，不重新导航、不重连。</summary>
+    public void SetChromeVisible(bool visible)
+    {
+        if (!_webReady || Web.CoreWebView2 is null)
+            return;
+        try
+        {
+            _ = Web.CoreWebView2.ExecuteScriptAsync(
+                $"var b = document.getElementById('top_bar'); if (b) b.style.display = '{(visible ? "" : "none")}';");
+        }
+        catch
+        {
+            // 页面尚未就绪：忽略
+        }
+    }
+
+    /// <summary>调用 noVNC 的 sendCtrlAltDel（页面把它挂到 window 上供宿主调用）。</summary>
+    public void SendCtrlAltDel()
+    {
+        if (!_webReady || Web.CoreWebView2 is null)
+            return;
+        try
+        {
+            _ = Web.CoreWebView2.ExecuteScriptAsync("window.__litsshSendCtrlAltDel && window.__litsshSendCtrlAltDel();");
+        }
+        catch
+        {
+            // 页面尚未就绪：忽略
         }
     }
 
